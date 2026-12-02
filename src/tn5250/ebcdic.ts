@@ -11,6 +11,25 @@ export interface Codec {
   encode(char: string): number | undefined;
 }
 
+/** What the IBM i's Telnet server needs to give a virtual device a code page (RFC 2877 section 4). */
+export interface DeviceCodePage {
+  /** The KBDTYPE value: keyboard type. */
+  keyboardType: string;
+  /** The CODEPAGE value: EBCDIC single-byte code page. */
+  codePage: string;
+  /** The CHARSET value: EBCDIC character set. */
+  characterSet: string;
+}
+
+/**
+ * Device values by CCSID. CCSID 37 is keyboard type USB, character set 697, code page 37 (IBM
+ * "i5/OS globalization", V5R4, page 310, row "English (United States and Canada)"), sent without
+ * the manual's leading zeros.
+ */
+export const DEVICE_CODE_PAGES: ReadonlyMap<number, DeviceCodePage> = new Map([
+  [37, { keyboardType: "USB", codePage: "37", characterSet: "697" }],
+]);
+
 /** Unicode code point of each EBCDIC byte 0x00-0xFF, 16 to a row. */
 const CCSID_37 = [
   0x0000, 0x0001, 0x0002, 0x0003, 0x009C, 0x0009, 0x0086, 0x007F, 0x0097, 0x008D, 0x008E, 0x000B, 0x000C, 0x000D, 0x000E, 0x000F,

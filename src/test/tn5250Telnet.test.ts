@@ -5,7 +5,9 @@ import {
   TERMINAL_TYPE_24X80,
   TERMINAL_TYPE_27X132,
   TelnetConnection,
+  type TelnetOptions,
   type TelnetOutput,
+  escapeEnvironment,
 } from "../tn5250/telnet";
 
 const IAC = 255, DONT = 254, DO = 253, WONT = 252, WILL = 251, SB = 250, SE = 240, EOR = 239;
@@ -223,6 +225,60 @@ describe("TelnetConnection device name", () => {
   it("rejects invalid device names", () => {
     for (const name of ["", "ABCDEFGHIJK", "1ABC", "_ABC", "dev1", "DEV 1", "DEV-1", "DEV\u0000", "DÉV"]) {
       assert.throws(() => newConnection(name), /Invalid device name/, JSON.stringify(name));
+    }
+  });
+});
+
+describe("TelnetConnection code page", () => {
+  const codePage = { keyboardType: "USB", codePage: "37", characterSet: "697" };
+  const environmentReply = (options: Partial<TelnetOptions>): Buffer => {
+    const connection = new TelnetConnection({ terminalType: TERMINAL_TYPE_24X80, ...options });
+    connection.receive(bytes(IAC, DO, NEW_ENVIRON));
+    return connection.receive(bytes(IAC, SB, NEW_ENVIRON, SEND, 0, IAC, SE)).replies[0];
+  };
+  const variable = (name: string, value: string): Buffer => Buffer.concat([bytes(3), Buffer.from(name), bytes(1), Buffer.from(value)]);
+
+  it("sends the device name first, then the keyboard type, code page and character set", () => {
+    const reply = environmentReply({ deviceName: "MYDEVICE07", codePage });
+    assert.equal(reply.toString("hex"), Buffer.concat([
+      bytes(IAC, SB, NEW_ENVIRON, IS),
+      variable("DEVNAME", "MYDEVICE07"), variable("KBDTYPE", "USB"), variable("CODEPAGE", "37"), variable("CHARSET", "697"),
+      bytes(IAC, SE),
+    ]).toString("hex"));
+  });
+
+  it("sends the code page without a device name", () => {
+    const reply = environmentReply({ codePage });
+    assert.equal(reply.toString("hex"), Buffer.concat([
+      bytes(IAC, SB, NEW_ENVIRON, IS),
+      variable("KBDTYPE", "USB"), variable("CODEPAGE", "37"), variable("CHARSET", "697"),
+      bytes(IAC, SE),
+    ]).toString("hex"));
+  });
+
+  it("agrees to NEW-ENVIRON for a code page alone", () => {
+    const connection = new TelnetConnection({ terminalType: TERMINAL_TYPE_24X80, codePage });
+    assert.equal(connection.receive(bytes(IAC, DO, NEW_ENVIRON)).replies[0].toString("hex"), bytes(IAC, WILL, NEW_ENVIRON).toString("hex"));
+  });
+
+  it("escapes control bytes and doubles IAC", () => {
+    assert.equal(escapeEnvironment("AB").toString("hex"), "4142");
+    assert.equal(escapeEnvironment("A\u0000\u0001\u0002\u0003").toString("hex"), "41" + "0200" + "0201" + "0202" + "0203");
+    assert.equal(escapeEnvironment("A\u00ffB").toString("hex"), "41ffff42");
+  });
+
+  it("accepts valid values", () => {
+    assert.doesNotThrow(() => new TelnetConnection({ terminalType: TERMINAL_TYPE_24X80, codePage: { keyboardType: "USB", codePage: "437", characterSet: "1212" } }));
+  });
+
+  it("rejects invalid values", () => {
+    const invalid = [
+      { ...codePage, keyboardType: "" }, { ...codePage, keyboardType: "US" }, { ...codePage, keyboardType: "USBX" },
+      { ...codePage, keyboardType: "usb" }, { ...codePage, codePage: "" }, { ...codePage, codePage: "123456" },
+      { ...codePage, codePage: "3 7" }, { ...codePage, characterSet: "69\u00007" }, { ...codePage, characterSet: "ABC" },
+    ];
+    for (const value of invalid) {
+      assert.throws(() => new TelnetConnection({ terminalType: TERMINAL_TYPE_24X80, codePage: value }), /Invalid code page/, JSON.stringify(value));
     }
   });
 });

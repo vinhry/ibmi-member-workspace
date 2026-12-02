@@ -4,6 +4,8 @@
  * IAC EOR and frames outgoing records. Kept free of the `vscode` module so it can be unit tested.
  */
 
+import type { DeviceCodePage } from "./ebcdic";
+
 /** 24 x 80 colour display (RFC 1205). */
 export const TERMINAL_TYPE_24X80 = "IBM-3179-2";
 /** 27 x 132 colour display (RFC 1205). */
@@ -41,10 +43,16 @@ const ENV_USERVAR = 3;
 /** An IBM i object name: 1-10 characters, the first not a digit or underscore. */
 const DEVICE_NAME = /^[A-Z$#@][A-Z0-9$#@_]{0,9}$/;
 
+/** Keyboard type is 3 characters; code page and character set are up to 5 (RFC 2877 section 4). */
+const KEYBOARD_TYPE = /^[A-Z0-9]{3}$/;
+const CODE_PAGE_OR_CHARACTER_SET = /^[0-9]{1,5}$/;
+
 export interface TelnetOptions {
   terminalType: string;
   /** Requested display device name, sent as the DEVNAME user variable (RFC 2877). */
   deviceName?: string;
+  /** Keyboard type, code page and character set for the device, sent as KBDTYPE, CODEPAGE and CHARSET (RFC 2877). */
+  codePage?: DeviceCodePage;
 }
 
 export interface TelnetOutput {
@@ -71,6 +79,11 @@ export class TelnetConnection {
   constructor(private readonly options: TelnetOptions) {
     if (options.deviceName !== undefined && !DEVICE_NAME.test(options.deviceName)) {
       throw new Error(`Invalid device name "${options.deviceName}": use 1-10 characters A-Z, 0-9, $, #, @ or _, not starting with a digit or underscore.`);
+    }
+    const codePage = options.codePage;
+    if (codePage && !(KEYBOARD_TYPE.test(codePage.keyboardType)
+      && CODE_PAGE_OR_CHARACTER_SET.test(codePage.codePage) && CODE_PAGE_OR_CHARACTER_SET.test(codePage.characterSet))) {
+      throw new Error("Invalid code page: the keyboard type is 3 letters or digits, the code page and character set 1-5 digits.");
     }
   }
 
@@ -195,7 +208,7 @@ export class TelnetConnection {
   /** Options we agree to perform ourselves. */
   private weAccept(option: number): boolean {
     return option === OPT_BINARY || option === OPT_EOR || option === OPT_TERMINAL_TYPE
-      || (option === OPT_NEW_ENVIRON && this.options.deviceName !== undefined);
+      || (option === OPT_NEW_ENVIRON && this.environment().length > 0);
   }
 
   /** Options we agree to the host performing. */
@@ -235,6 +248,19 @@ export class TelnetConnection {
     }
   }
 
+  /** The user variables we send, DEVNAME first. KBDTYPE goes with CODEPAGE and CHARSET, which the host ignores without it. */
+  private environment(): Array<[string, string]> {
+    const { deviceName, codePage } = this.options;
+    const variables: Array<[string, string]> = [];
+    if (deviceName !== undefined) {
+      variables.push(["DEVNAME", deviceName]);
+    }
+    if (codePage) {
+      variables.push(["KBDTYPE", codePage.keyboardType], ["CODEPAGE", codePage.codePage], ["CHARSET", codePage.characterSet]);
+    }
+    return variables;
+  }
+
   private answerSubnegotiation(out: TelnetOutput): void {
     const [option, command] = this.subnegotiation;
     this.subnegotiation.length = 0;
@@ -247,29 +273,32 @@ export class TelnetConnection {
         Buffer.from(this.options.terminalType, "ascii"),
         Buffer.from([IAC, SE]),
       ]));
-    } else if (option === OPT_NEW_ENVIRON && this.options.deviceName !== undefined) {
-      // The host's list of wanted variables is not read: DEVNAME is the only one we define.
-      out.replies.push(Buffer.concat([
-        Buffer.from([IAC, SB, OPT_NEW_ENVIRON, IS, ENV_USERVAR]),
-        escapeEnvironment("DEVNAME"),
-        Buffer.from([ENV_VALUE]),
-        escapeEnvironment(this.options.deviceName),
-        Buffer.from([IAC, SE]),
-      ]));
+    } else if (option === OPT_NEW_ENVIRON) {
+      // The host's list of wanted variables is not read: these are the only ones we define.
+      const parts = [bytes(IAC, SB, OPT_NEW_ENVIRON, IS)];
+      for (const [name, value] of this.environment()) {
+        parts.push(bytes(ENV_USERVAR), escapeEnvironment(name), bytes(ENV_VALUE), escapeEnvironment(value));
+      }
+      parts.push(bytes(IAC, SE));
+      out.replies.push(Buffer.concat(parts));
     }
   }
 }
 
+function bytes(...values: number[]): Buffer {
+  return Buffer.from(values);
+}
+
 /** A NEW-ENVIRON name or value: bytes 0-3 get an ESC prefix and IAC is doubled (RFC 1572). */
-function escapeEnvironment(text: string): Buffer {
-  const bytes: number[] = [];
+export function escapeEnvironment(text: string): Buffer {
+  const escaped: number[] = [];
   for (const byte of Buffer.from(text, "ascii")) {
     if (byte <= ENV_USERVAR) {
-      bytes.push(ENV_ESC);
+      escaped.push(ENV_ESC);
     } else if (byte === IAC) {
-      bytes.push(IAC);
+      escaped.push(IAC);
     }
-    bytes.push(byte);
+    escaped.push(byte);
   }
-  return Buffer.from(bytes);
+  return Buffer.from(escaped);
 }

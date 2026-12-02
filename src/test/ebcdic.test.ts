@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { codecFor } from "../tn5250/ebcdic";
+import { codecFor, DEVICE_CODE_PAGES } from "../tn5250/ebcdic";
 
 const cp37 = codecFor(37)!;
 
@@ -36,5 +36,15 @@ describe("codecFor", () => {
   it("codecFor returns undefined for unsupported CCSIDs", () => {
     assert.equal(codecFor(37)?.ccsid, 37);
     assert.equal(codecFor(500), undefined);
+  });
+});
+
+describe("DEVICE_CODE_PAGES", () => {
+  it("gives CCSID 37 as keyboard type USB, code page 37 and character set 697", () => {
+    assert.deepEqual(DEVICE_CODE_PAGES.get(37), { keyboardType: "USB", codePage: "37", characterSet: "697" });
+  });
+
+  it("has only the supported CCSIDs", () => {
+    assert.deepEqual([...DEVICE_CODE_PAGES.keys()], [37]);
   });
 });

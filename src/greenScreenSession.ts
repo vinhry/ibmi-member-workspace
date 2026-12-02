@@ -10,6 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { parseRecord } from "./tn5250/dataStream";
+import type { DeviceCodePage } from "./tn5250/ebcdic";
 import { type AidKey, type EditKey, type EditResult, Screen, type ScreenCodec } from "./tn5250/screen";
 import { TelnetConnection } from "./tn5250/telnet";
 
@@ -42,6 +43,8 @@ export interface GreenScreenOptions {
   /** Whether the display can switch to 27 x 132; goes with the 27 x 132 terminal type. */
   wide: boolean;
   deviceName: string;
+  /** Asks the IBM i to create the device with this keyboard type, code page and character set. */
+  codePage?: DeviceCodePage;
   connectTimeoutMs?: number;
   /** Receives each record the IBM i sends, for debugging. Never given anything sent to the IBM i. */
   onHostRecord?: (record: Buffer) => void;
@@ -72,7 +75,7 @@ export class GreenScreenSession {
   private endReason: string | undefined;
 
   constructor(private readonly stream: SessionStream, private readonly options: GreenScreenOptions) {
-    this.telnet = new TelnetConnection({ terminalType: options.terminalType, deviceName: options.deviceName });
+    this.telnet = new TelnetConnection({ terminalType: options.terminalType, deviceName: options.deviceName, codePage: options.codePage });
     this.model = new Screen(options.codec, { wide: options.wide });
     const timeout = options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
     this.timer = setTimeout(() => this.fail(`The IBM i did not send a screen within ${Math.round(timeout / 1000)} seconds.`), timeout);

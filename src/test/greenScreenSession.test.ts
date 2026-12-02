@@ -154,6 +154,19 @@ describe("green screen session", () => {
     assert.equal(session.ended, undefined);
   });
 
+  it("sends the code page in the NEW-ENVIRON answer", () => {
+    const { stream } = start({ codePage: { keyboardType: "USB", codePage: "37", characterSet: "697" } });
+    stream.host(HOST_NEGOTIATION);
+    const answer = stream.take();
+    const variables = Buffer.concat([
+      bytes(ENV_USERVAR), Buffer.from("DEVNAME"), bytes(ENV_VALUE), Buffer.from(DEVICE),
+      bytes(ENV_USERVAR), Buffer.from("KBDTYPE"), bytes(ENV_VALUE), Buffer.from("USB"),
+      bytes(ENV_USERVAR), Buffer.from("CODEPAGE"), bytes(ENV_VALUE), Buffer.from("37"),
+      bytes(ENV_USERVAR), Buffer.from("CHARSET"), bytes(ENV_VALUE), Buffer.from("697"),
+    ]);
+    assert.ok(answer.includes(Buffer.concat([bytes(IAC, SB, NEW_ENVIRON, IS), variables, bytes(IAC, SE)])));
+  });
+
   it("shows the screen the IBM i writes and reports the change", () => {
     const { stream, session } = start();
     const changes: number[] = [];

@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { ForwardedChannel, ForwardingUnsupportedError, getConnection, onConnectionChange, openIBMiChannel } from "../codeForIBMi";
 import { deviceNamePrefix, freeDeviceName, GreenScreenSession, MAX_DEVICE_SLOTS, tunnelFailureMessage } from "../greenScreenSession";
 import { openGreenScreenView } from "../greenScreenView";
-import { codecFor } from "../tn5250/ebcdic";
+import { codecFor, DEVICE_CODE_PAGES } from "../tn5250/ebcdic";
 import { TERMINAL_TYPE_24X80, TERMINAL_TYPE_27X132 } from "../tn5250/telnet";
 import { CommandContext } from "./context";
 
@@ -90,6 +90,7 @@ export function registerGreenScreenCommands(ctx: CommandContext): void {
           terminalType: wide ? TERMINAL_TYPE_27X132 : TERMINAL_TYPE_24X80,
           wide,
           deviceName,
+          codePage: DEVICE_CODE_PAGES.get(SCREEN_CCSID),
           onHostRecord: capture ? (record) => ctx.log.appendLine(`[5250 host] ${deviceName} ${record.toString("hex")}`) : undefined,
         }
       );
