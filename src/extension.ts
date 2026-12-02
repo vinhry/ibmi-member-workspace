@@ -38,6 +38,7 @@ import { registerBobCommands } from "./commands/bob";
 import { registerSyncCommands } from "./commands/sync";
 import { registerViewCommands } from "./commands/view";
 import { registerResearchCommands } from "./commands/research";
+import { registerGreenScreenCommands } from "./commands/greenScreen";
 
 export async function activate(
   context: vscode.ExtensionContext
@@ -252,6 +253,7 @@ export async function activate(
   registerFindMemberCommands(ctx);
   registerViewCommands(ctx);
   registerResearchCommands(ctx);
+  registerGreenScreenCommands(ctx);
   registerGitCommands(ctx);
   registerSourceDiagnostics(context, service);
   registerSourceDates(context, service, log);

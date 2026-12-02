@@ -185,6 +185,12 @@
         "icon": "$(copy)"
       },
       {
+        "command": "ibmi-member-workspace.openGreenScreen",
+        "title": "Open Green Screen",
+        "category": "IBM i Member Workspace",
+        "enablement": "code-for-ibmi:connected"
+      },
+      {
         "command": "ibmi-member-workspace.findDependencies",
         "title": "Find Dependencies…",
         "category": "IBM i Member Workspace"
@@ -695,6 +701,10 @@
         },
         {
           "command": "ibmi-member-workspace.findMember",
+          "when": "code-for-ibmi:connected"
+        },
+        {
+          "command": "ibmi-member-workspace.openGreenScreen",
           "when": "code-for-ibmi:connected"
         },
         {
@@ -1683,6 +1693,26 @@
           "default": false,
           "scope": "application",
           "markdownDescription": "Let the research tools return business data to IBM Bob's agent, Claude Code, Codex or GitHub Copilot: `sample_file_data` (the first rows of a file or table, at most 100), `sql_query` (the rows of one read-only SELECT) and a data area's value in `describe_object`. Rows and values can hold business data, so this is off until you turn it on. The other research tools return only metadata and source. User settings only."
+        },
+        "ibmi-member-workspace.greenScreen.screenSize": {
+          "type": "string",
+          "scope": "application",
+          "enum": [
+            "24x80",
+            "27x132"
+          ],
+          "enumDescriptions": [
+            "24 rows of 80 columns.",
+            "27 rows of 132 columns for screens the IBM i sends in that size; other screens still show as 24 x 80."
+          ],
+          "default": "24x80",
+          "description": "Screen size of the green screen opened by Open Green Screen. Takes effect for the next session."
+        },
+        "ibmi-member-workspace.greenScreen.captureHostRecords": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "description": "Write every record the IBM i sends to the green screen to the IBM i Member Workspace output panel, in hex, for troubleshooting. The output panel then holds what the IBM i sends, including screen contents, which can show values you typed when the IBM i displays them again. What you type is never written. Takes effect for the next session."
         },
         "ibmi-member-workspace.dependencies.suggestAfterCheckout": {
           "type": "boolean",

@@ -63,6 +63,74 @@ export function getSystemName(): string | undefined {
   return getConnection()?.currentHost;
 }
 
+/** A TCP connection opened on the IBM i and carried over Code for IBM i's SSH connection (an ssh2 channel). */
+export interface ForwardedChannel {
+  write(data: Buffer): unknown;
+  /** Sends EOF and closes the channel. */
+  destroy(): unknown;
+  on(event: "data", listener: (chunk: Buffer) => void): unknown;
+  on(event: "end" | "close", listener: () => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+}
+
+/** The part of ssh2's `Client` used for port forwarding. */
+interface ForwardingClient {
+  forwardOut(srcIP: string, srcPort: number, dstIP: string, dstPort: number, callback: (error: Error | undefined, channel: ForwardedChannel) => void): unknown;
+}
+
+/** Thrown when Code for IBM i's connection doesn't offer the SSH client that port forwarding needs. */
+export class ForwardingUnsupportedError extends Error {
+  constructor() {
+    super("This version of Code for IBM i doesn't give access to its SSH connection, so the green screen can't open. Update Code for IBM i and try again.");
+    this.name = "ForwardingUnsupportedError";
+  }
+}
+
+/**
+ * Opens a TCP connection from the IBM i to `port` on its own loopback address, through Code for
+ * IBM i's SSH connection (an SSH direct-tcpip channel). Code for IBM i's `client` is a NodeSSH whose
+ * `connection` is the ssh2 `Client`; neither is in its published types, so both are checked here.
+ */
+export function openIBMiChannel(port: number, timeoutMs: number): Promise<ForwardedChannel> {
+  const connection = getConnection();
+  if (!connection) {
+    return Promise.reject(new Error("Not connected to IBM i."));
+  }
+  const client = connection.client as { connection?: unknown } | null | undefined;
+  const ssh = client?.connection as { forwardOut?: unknown } | null | undefined;
+  if (!ssh || typeof ssh.forwardOut !== "function") {
+    return Promise.reject(new ForwardingUnsupportedError());
+  }
+  const forwarding = ssh as ForwardingClient;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      settled = true;
+      reject(new Error(`The IBM i's SSH server did not open the connection within ${Math.round(timeoutMs / 1000)} seconds.`));
+    }, timeoutMs);
+    try {
+      forwarding.forwardOut("127.0.0.1", 0, "127.0.0.1", port, (error, channel) => {
+        if (settled) {
+          // Too late: the caller has given up.
+          channel?.destroy();
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        if (error) {
+          reject(error);
+        } else {
+          resolve(channel);
+        }
+      });
+    } catch (err) {
+      settled = true;
+      clearTimeout(timer);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    }
+  });
+}
+
 export type ConnectionEvent = "connected" | "disconnected";
 
 /**
