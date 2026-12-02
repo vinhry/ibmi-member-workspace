@@ -448,6 +448,21 @@ Agents could see relationships and source, but not a program's attributes, why a
 **Validation**
 - The smoke test itself, locally on macOS and in CI. It found the Bob-only commands at once, which is why they are exempted.
 
+### 33. Green screen for people (shipped in 1.8.16)
+
+- Requirement: **Open Green Screen** opens a 5250 session on the connected IBM i in an editor tab, without IBM i Access Client Solutions and without opening a Telnet port to the network.
+- `codeForIBMi.ts` `openIBMiChannel(port, timeoutMs)`: `forwardOut` on Code for IBM i's SSH connection to `127.0.0.1:23` on the IBM i itself, 30 seconds to open; `ForwardingUnsupportedError` when the connection has no `forwardOut`. `tunnelFailureMessage` words SSH open failures 1 (administratively prohibited: `AllowTcpForwarding`) and 2 (connect failed: Telnet server not running, `STRTCPSVR SERVER(*TELNET)`).
+- `tn5250/` (vscode-free): `telnet.ts` (Telnet negotiation, terminal type 24 x 80 or 27 x 132, `DEVNAME`, `KBDTYPE`, `CODEPAGE` and `CHARSET` user variables, record framing), `dataStream.ts` (records and orders), `screen.ts` (the screen model, fields, cursor, keyboard state, the records answering edits and AID keys), `ebcdic.ts` (CCSID 37 only; `DEVICE_CODE_PAGES` holds keyboard type USB, code page 37, character set 697 from IBM's globalization tables). The query reply tells the IBM i this display has no windows or selection fields, so it sends plain fields. The extension has its own 5250 client rather than driving IBM i Access Client Solutions, so the screen is data it draws in the tab.
+- Device names (`greenScreenSession.ts`): `IMW` + 5 base-36 characters from a SHA-256 of machine id, user (upper case) and system (lower case), + slot `01` to `99`; the lowest slot no open session of this window uses, chosen after the tunnel opens and reserved before the next open, so names are stable and the IBM i reuses its devices. A session that ends before its first screen says the device may still be in use from another window.
+- Non-display fields (passwords) read as `*` in every screen reader; the real value leaves the model only inside the records sent to the IBM i. Nothing sent to the IBM i is logged or passed to any listener. `greenScreen.captureHostRecords` (default off, application scope) logs the records the IBM i sends, in hex; the setting's description warns that screen contents, and typed values the IBM i redisplays, appear there.
+- `greenScreenView.ts`: a webview with `localResourceRoots: []`, a CSP of `default-src 'none'` with nonce-only `style-src` and `script-src`, text set through `textContent`. Messages from the webview are checked (known types, key names from fixed sets, pasted text 1 to 256 characters, positions integers within the screen) and anything else is dropped. Keys handled in the page stop there so VS Code doesn't see them (F1 would open the Command Palette); Ctrl+key and, outside macOS, Alt+key are left to VS Code.
+- Sessions end when the tab closes, when Code for IBM i disconnects, when the extension stops, when the IBM i or the connection closes, or when no first screen arrives in 30 seconds. `greenScreen.screenSize` (`24x80` or `27x132`, application scope).
+- Manifest: command `openGreenScreen` (enabled when connected), the two settings, both `"scope": "application"`.
+
+**Validation**
+- Unit tests in `src/test/` with scripted host streams: Telnet negotiation and framing, data-stream parsing, the screen model, CCSID 37 conversion, the session (early end, timeout, device name, held records) and the device name scheme. `manifest.test.ts` (command and settings). The activation smoke test (the command is registered). A browser render of the tab with its real CSP.
+- Not yet checked against a real IBM i at the time of writing: the Telnet negotiation, the code page request, the 27 x 132 switch and the SSH forwarding messages were written from RFC 1205, RFC 2877 and IBM's 5494 functions reference (as cited in `src/tn5250/`). The release waits for that check.
+
 ## History
 
 Shipped before the requirements above were written down here (from the former HANDOFF.md):

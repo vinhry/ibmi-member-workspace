@@ -451,12 +451,52 @@ The questions the AI research tools answer are on the menus for you too. Right-c
 - **Find Field Usage…** — where a field is defined (the files and tables with a column of that system or SQL name, with its type and text) and which source members use it: a text search of the search libraries' source files (at most 25 of them, through Code for IBM i's member search), listing the matching lines with their numbers. Longer names containing the field count too. The selected text in the editor is suggested.
 - **Show Member Locks…** — which jobs have a member open (in SEU, PDM, RDi or another editor), with each lock's state and status, from `QSYS2.OBJECT_LOCK_INFO`; this connection's own job is marked. After a single-member checkout, a notice says when another job has the member open, since an upload would then fail or overwrite what that person is editing. From the Command Palette, type `LIBRARY/SOURCEFILE(MEMBER)`.
 
+### Green Screen
+
+**Open Green Screen** (Command Palette, while connected) opens a 5250 session on the connected IBM i in an editor tab, so you can run a command line, a menu or a program's screens without leaving the editor. Each run opens a new tab, titled with the connection's name; closing the tab ends the session.
+
+**How it connects.** The session goes through Code for IBM i's SSH connection to the IBM i's own Telnet server (port 23, reached from the IBM i itself), so nothing crosses the network in clear text and no other port needs to be open. Two things are needed on the IBM i:
+
+- The Telnet server must be running (`STRTCPSVR SERVER(*TELNET)`). If it isn't, the message says so.
+- The SSH server must allow port forwarding (`AllowTcpForwarding` in its configuration). If it doesn't, the message says so and suggests asking your administrator.
+
+If the IBM i doesn't open the connection within 30 seconds, or doesn't send a first screen within 30 seconds, the attempt stops with a message. You sign on on the green screen as usual.
+
+**Device names.** The IBM i creates a virtual device for each session. The extension names them `IMW`, five characters worked out from this computer, your user and the system, and a slot from `01` to `99`, so the same names come back on every run and the IBM i reuses its devices instead of piling up new ones. Each open tab takes the lowest free slot; at most 99 are open at once in a window. If the IBM i still holds a device from a session in another VS Code window, the session may end before its first screen; the message names the device and says closing the green screen in the other window frees it.
+
+**Characters.** Only CCSID 37 (US English) is supported for now. The session asks the IBM i for keyboard type USB, code page 37 and character set 697. Other code pages aren't offered yet.
+
+**Keyboard.**
+
+| Key | Does |
+|-----|------|
+| Enter | Enter |
+| Tab, Shift+Tab | Next, previous field |
+| Arrow keys | Move the cursor (Backspace moves it left; it doesn't delete) |
+| Home | Move the cursor to the screen's home position |
+| Page Up, Page Down | Roll Down, Roll Up |
+| F1 to F12 | F1 to F12 |
+| Shift+F1 to Shift+F12 | F13 to F24 |
+| Paste | The first line of the clipboard, up to 256 characters |
+| Click | Move the cursor to that position |
+
+Keys VS Code would use as shortcuts (Ctrl+key, and Alt+key outside macOS) aren't sent to the IBM i. The buttons above the screen cover the rest: **Field Exit**, **Field+**, **Field-**, **Erase EOF**, **Reset** (unlock the keyboard after an error), **Help**, **Print**, **Clear**, **Attn** and **SysReq**. The status line shows **Keyboard locked** and **Message waiting**, the IBM i's message text, and the cursor's row and column. When the IBM i sounds the alarm, the screen's border flashes instead.
+
+**Screen size.** 24 x 80 by default; **Green Screen: Screen Size** can switch it to 27 x 132 (screens the IBM i sends in 24 x 80 still show that way). The setting applies to the next session.
+
+**How a session ends.** When you close the tab, when Code for IBM i disconnects, when the IBM i closes the session (for example after signing off), when the extension stops, or when the connection or the IBM i's data stream fails. An ended session stays in the tab, dimmed, with the reason; run **Open Green Screen** again for a new one.
+
+**Not supported yet.** Windows and selection fields: the extension tells the IBM i its display has no enhanced interface, so they arrive as plain fields. Code pages other than CCSID 37.
+
+**Privacy.** What you type, passwords included, is sent to the IBM i and never logged. Fields the IBM i marks as non-display, such as passwords, show as asterisks on screen. The **Green Screen: Capture Host Records** setting (off by default, for troubleshooting) writes every record the IBM i sends, in hex, to the IBM i Member Workspace output panel. That holds screen contents, which can include values you typed when the IBM i displays them again; it never holds what you type. Session starts, ends and failures are logged without screen data in any case.
+
 ### Compare With
 
 Right-click a checkout for comparison tools: **Select for Compare** (mark one checkout, then **Compare with Selected** on another), **Compare with Active File**, **Compare with Local File**, **Compare with IFS File**, or **Compare with Member** (any source member by path).
 
 ### Other Actions
 
+- **Open Green Screen** — a 5250 session on the connected IBM i in an editor tab (see **Green Screen**)
 - **Open Local File** / **Open Remote File** — open either copy in the editor
 - **Run Action** — trigger Code for IBM i's local source actions (compile, deploy, etc.)
 - **Reveal in File Explorer** — show the local file in your OS file manager
@@ -541,6 +581,13 @@ Settings marked *User settings only* are read from your user settings alone, so 
 | `ibmi-member-workspace.changeManagement.checkoutCommand` | `""` | CL command that checks a member out in your change-management system, run for **Check Out Through Change Management…** and **I Need to Change Some…**. User settings only. See **Running Your Change-Management Checkout**. |
 | `ibmi-member-workspace.changeManagement.checkinCommand` | `""` | CL command that checks a member in to your change-management system, run for **Check In Through Change Management…** and **Check In…** after an upload. User settings only. See **Running Your Change-Management Check-In**. |
 | `ibmi-member-workspace.changeManagement.release` | `""` | The release `&RELEASE` stands for in those commands, for example `MYGROUP/MYAPP/BASE`. User settings only. |
+
+### Green screen
+
+| Setting | Default | Description |
+|---------|---------|-------------|
+| `ibmi-member-workspace.greenScreen.screenSize` | `24x80` | Screen size of the green screen: `24x80` or `27x132`. User settings only. Takes effect for the next session. |
+| `ibmi-member-workspace.greenScreen.captureHostRecords` | `false` | Write every record the IBM i sends to the green screen to the output panel, in hex, for troubleshooting. What you type is never written. User settings only. Takes effect for the next session. See **Green Screen**. |
 
 ### AI agents and IBM Bob
 
