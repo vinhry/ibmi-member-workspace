@@ -12,6 +12,7 @@ import { TimedOutError, withDeadline } from "./deadline";
 import { errorMessage } from "./errors";
 import { LIKE_ESCAPE, likeMemberPattern, likeText } from "./memberSearch";
 import { changeStamp } from "./remoteStamps";
+import { RemoteOpenProbe } from "./remoteOpenDiagnostics";
 import { SourceLayout, layoutFromColumn } from "./sourceCheck";
 import { CheckedOutMember, buildLocalFileName } from "./types";
 import { Snapshot, SnapshotStore } from "./whereUsedSnapshot";
@@ -107,6 +108,37 @@ export function memberUri(
     path: `/${entry.library}/${entry.sourceFile}/${buildLocalFileName(entry)}`,
     query: options?.editable ? "readonly=false" : undefined,
   });
+}
+
+/** The checks behind "Could not open remote member", wired to the live connection. */
+export function remoteOpenProbe(entry: CheckedOutMember, uri: vscode.Uri): RemoteOpenProbe {
+  const connection = getConnection();
+  const config = connection?.getConfig();
+  return {
+    uri: uri.toString(),
+    library: entry.library,
+    sourceFile: entry.sourceFile,
+    member: entry.memberName,
+    codeForIBMiVersion: (vscode.extensions.getExtension("halcyontechltd.code-for-ibmi")?.packageJSON as
+      | { version?: string }
+      | undefined)?.version,
+    connection: connection && config
+      ? {
+          name: connection.currentConnectionName,
+          tempLibrary: config.tempLibrary,
+          readOnly: config.readOnlyMode === true,
+          sourceDates: config.enableSourceDates === true,
+          getLibraryIAsp: (library) => connection.getLibraryIAsp(library),
+          sysNameInAmerican: (name) => connection.sysNameInAmerican(name),
+          runSQL: (sql, bindings) => connection.runSQL(sql, { bindings }),
+        }
+      : undefined,
+    stat: async () => {
+      const stat = await vscode.workspace.fs.stat(uri);
+      return { type: stat.type, size: stat.size, mtime: stat.mtime };
+    },
+    download: () => downloadMemberContent(entry.library, entry.sourceFile, entry.memberName),
+  };
 }
 
 export async function downloadMemberContent(

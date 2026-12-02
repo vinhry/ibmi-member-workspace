@@ -1,12 +1,13 @@
 import * as vscode from "vscode";
-import { memberUri } from "../codeForIBMi";
+import { memberUri, remoteOpenProbe } from "../codeForIBMi";
 import { errorMessage } from "../errors";
 import { resolveMember, resolveMemberSelections } from "../prompts";
+import { describeError, diagnoseRemoteOpen } from "../remoteOpenDiagnostics";
 import { TreeItemType, formatMemberPath } from "../types";
 import { CommandContext } from "./context";
 
 export function registerViewCommands(ctx: CommandContext): void {
-  const { context, service, treeProvider, treeView } = ctx;
+  const { context, service, treeProvider, treeView, log } = ctx;
 
   context.subscriptions.push(
     vscode.commands.registerCommand(
@@ -70,15 +71,36 @@ export function registerViewCommands(ctx: CommandContext): void {
         const options: vscode.TextDocumentShowOptions | undefined =
           selections.length > 1 ? { preview: false } : undefined;
 
+        let diagnosed = false;
         for (const sel of selections) {
           const entry = sel.entry;
+          const uri = memberUri(entry);
+          log.appendLine(`[remote] Opening ${formatMemberPath(entry)} as ${uri.toString()}`);
           try {
-            const doc = await vscode.workspace.openTextDocument(memberUri(entry));
+            const doc = await vscode.workspace.openTextDocument(uri);
             await vscode.window.showTextDocument(doc, options);
-          } catch {
-            vscode.window.showErrorMessage(
-              `Could not open remote member ${formatMemberPath(entry)}. It may no longer exist on the IBM i.`
-            );
+            log.appendLine(`[remote] Opened ${formatMemberPath(entry)}`);
+          } catch (err) {
+            log.appendLine(`[remote] Could not open ${formatMemberPath(entry)}: ${describeError(err)}`);
+            // Check the first failure step by step, so the log shows whether Code for IBM i's
+            // member lookup, the download or the connection is at fault. Later ones repeat it.
+            if (!diagnosed) {
+              diagnosed = true;
+              const lines = await vscode.window.withProgress(
+                { location: vscode.ProgressLocation.Window, title: `Checking why ${entry.memberName} didn't open` },
+                () => diagnoseRemoteOpen(remoteOpenProbe(entry, uri))
+              );
+              for (const line of lines) {
+                log.appendLine(`[remote] ${line}`);
+              }
+            }
+            void vscode.window
+              .showErrorMessage(`Could not open remote member ${formatMemberPath(entry)}: ${errorMessage(err)}`, "Show Log")
+              .then((choice) => {
+                if (choice === "Show Log") {
+                  log.show(true);
+                }
+              });
           }
         }
       }
