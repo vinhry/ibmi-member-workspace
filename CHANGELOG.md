@@ -1,5 +1,9 @@
 # Change Log
 
+## 1.8.15 - 2026-12-01
+
+- **Open Remote File says why it failed.** Since Code for IBM i 3.0.17, opening a member can fail with "file not found" even though the member is there. The message used to say only that the member "may no longer exist on the IBM i"; it now gives Code for IBM i's own reason and has **Show Log**. The first failure also runs a few checks and writes them to the **IBM i Member Workspace** output channel: the Code for IBM i version and connection, whether VS Code's file lookup and a direct download work, the library's iASP, which version of Code for IBM i's `OBJ_ATTR` helper is installed in the temporary library, what `OBJ_ATTR` returns for the member (with and without the iASP), and whether the member exists. The checks only read.
+
 ## 1.8.14 - 2026-11-01
 
 - **Menus that went missing are back.** Right-click a member in Code for IBM i's Object Browser for **Investigate with AI** (and **Bob, Investigate** in IBM Bob), which VS Code had been leaving out. **Research on IBM i** now shows in Checked Out Members and Find Member as well as the Object Browser. VS Code accepts a submenu only once per right-click menu, dropped the extra ones, and listed warnings ("submenu was already contributed to the view/item/context menu") on the extension's page; those warnings are gone.
