@@ -1020,7 +1020,9 @@ export class Screen {
    * the IBM i sends it back. The manual leaves the format to the device and asks the IBM i not to
    * change it, so it is ordinary commands: clear to the right size, SOH, every field's SF, all
    * positions in one TD order, home and cursor. Error state and pending reads are not kept; the
-   * IBM i sends a new read after restoring (RFC 1205 section 4.3).
+   * IBM i sends a new read after restoring (RFC 1205 section 4.3). Non-display field contents are
+   * left out, and those fields are saved unmodified, so a typed password never comes back in a
+   * RESTORE SCREEN record and has to be typed again after a restore.
    */
   private saveData(): Buffer {
     const bytes: number[] = [ESC, COMMAND.RESTORE_SCREEN];
@@ -1029,15 +1031,21 @@ export class Screen {
     if (this.header) {
       bytes.push(ORDER.SOH, this.header.length, ...this.header);
     }
+    const saved = Uint8Array.from(this.buffer);
     for (const field of this.table) {
       const at = field.start === 0 ? { row: 1, column: 0 } : this.position(field.start - 1);
-      bytes.push(ORDER.SBA, at.row, at.column, ORDER.SF, field.ffw >> 8, field.ffw & 0xff);
+      let ffw = field.ffw;
+      if ((ffw & FFW.BYPASS) === 0 && this.hidden(field)) {
+        saved.fill(0x00, field.start, field.start + field.length);
+        ffw &= ~FFW.MDT;
+      }
+      bytes.push(ORDER.SBA, at.row, at.column, ORDER.SF, ffw >> 8, ffw & 0xff);
       for (const fcw of field.fcws) {
         bytes.push(fcw >> 8, fcw & 0xff);
       }
       bytes.push(field.attribute, field.length >> 8, field.length & 0xff);
     }
-    bytes.push(ORDER.SBA, 1, 1, ORDER.TD, this.buffer.length >> 8, this.buffer.length & 0xff, ...this.buffer);
+    bytes.push(ORDER.SBA, 1, 1, ORDER.TD, saved.length >> 8, saved.length & 0xff, ...saved);
     if (this.home !== undefined) {
       const home = this.position(this.home);
       bytes.push(ORDER.IC, home.row, home.column);

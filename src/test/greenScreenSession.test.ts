@@ -78,6 +78,16 @@ const SIGN_ON = buildRecord(OPCODE.PUT_GET, Buffer.from([
   ESC, COMMAND.READ_MDT_FIELDS, 0x00, 0x00,
 ]));
 
+/** Clear Unit, a user field of 10 at row 5 column 10 and a non-display password field of 10 at row 6 column 10, cursor in the user field, and Read MDT Fields. */
+const SIGN_ON_PASSWORD = buildRecord(OPCODE.PUT_GET, Buffer.from([
+  ESC, COMMAND.CLEAR_UNIT,
+  ESC, COMMAND.WRITE_TO_DISPLAY, 0x00, CC2.UNLOCK,
+  ORDER.SBA, 5, 9, ORDER.SF, 0x40, 0x00, 0x24, 0x00, 0x0a,
+  ORDER.SBA, 6, 9, ORDER.SF, 0x40, 0x00, 0x27, 0x00, 0x0a,
+  ORDER.IC, 5, 10,
+  ESC, COMMAND.READ_MDT_FIELDS, 0x00, 0x00,
+]));
+
 /** A Write Structured Field with a 5250 Query, which the screen answers with a Query reply. */
 const QUERY = buildRecord(OPCODE.NO_OP, Buffer.from([ESC, COMMAND.WRITE_STRUCTURED_FIELD, 0x00, 0x05, STRUCTURED_FIELD_CLASS, STRUCTURED_FIELD_QUERY, 0x00]));
 
@@ -299,6 +309,23 @@ describe("green screen session", () => {
     assert.ok(session.aid("ENTER").ok);
     stream.host(framed(QUERY));
     assert.deepEqual(captured.map((record) => record.toString("hex")), [SIGN_ON.toString("hex"), QUERY.toString("hex")]);
+    const typed = Buffer.from(ebcdic("SECRET")).toString("hex");
+    assert.ok(captured.every((record) => !record.toString("hex").includes(typed)));
+  });
+
+  it("never lets a typed non-display value reach a captured record through SAVE SCREEN and RESTORE SCREEN", () => {
+    const captured: Buffer[] = [];
+    const { stream, session } = start({ onHostRecord: (record) => captured.push(record) });
+    stream.host(HOST_NEGOTIATION, framed(SIGN_ON_PASSWORD));
+    stream.take();
+    assert.ok(session.type("QSECOFR").ok);
+    assert.ok(session.moveCursor(6, 10).ok);
+    assert.ok(session.type("SECRET").ok);
+    stream.host(framed(buildRecord(OPCODE.SAVE_SCREEN, Buffer.from([ESC, COMMAND.SAVE_SCREEN]))));
+    const reply = stream.take().subarray(0, -2);
+    assert.equal(reply[9], OPCODE.SAVE_SCREEN);
+    stream.host(framed(buildRecord(OPCODE.RESTORE_SCREEN, reply.subarray(10))));
+    assert.equal(captured.length, 3);
     const typed = Buffer.from(ebcdic("SECRET")).toString("hex");
     assert.ok(captured.every((record) => !record.toString("hex").includes(typed)));
   });

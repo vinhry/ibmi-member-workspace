@@ -473,11 +473,14 @@ describe("Screen save and restore", () => {
     const text = screen.toText();
     const fields = screen.fields();
     const cursor = screen.cursor;
+    const secret = [0xa2, 0x85, 0x83, 0x99, 0x85, 0xa3];
     // SAVE SCREEN (ESC X'02') with opcode Save Screen.
     const [saved] = screen.apply(host(OPCODE.SAVE_SCREEN, "0402")).responses;
     assert.equal(saved[9], OPCODE.SAVE_SCREEN);
     // The saved data starts with ESC RESTORE SCREEN (SC30-3533-04 SAVE SCREEN).
     assert.deepEqual(dataOf(saved).slice(0, 2), [0x04, 0x12]);
+    // A non-display field's contents are not saved.
+    assert.equal(includes(dataOf(saved), secret), false);
     // Another screen in between.
     screen.apply(host(OPCODE.PUT_GET, "0440 0411 0008 11 0101 C8C5D3D3D6"));
     assert.notEqual(screen.toText(), text);
@@ -485,13 +488,17 @@ describe("Screen save and restore", () => {
     const restored = screen.apply(host(OPCODE.RESTORE_SCREEN, Buffer.from(dataOf(saved)).toString("hex")));
     assert.equal(restored.error, undefined);
     assert.equal(screen.toText(), text);
-    assert.deepEqual(screen.fields(), fields);
+    const after = screen.fields();
+    assert.equal(after[0].value, fields[0].value);
+    assert.equal(after[0].modified, true);
+    assert.equal(after[1].modified, false);
     assert.deepEqual(screen.cursor, cursor);
     assert.equal(screen.keyboardLocked, false);
-    // The IBM i sends a new read after restoring (RFC 1205 section 4.3); the typed values go back.
+    // The IBM i sends a new read after restoring (RFC 1205 section 4.3); the user field goes back, the password does not.
     screen.apply(host(OPCODE.INVITE, "0452 0000"));
     const record = ok(screen.aid("ENTER"));
-    assert.ok(includes(dataOf(record), [0x11, 0x06, 0x0a, 0xa2, 0x85, 0x83, 0x99, 0x85, 0xa3]));
+    assert.ok(includes(dataOf(record), [0x11, 0x05, 0x0a, 0xe4, 0xa2, 0x85, 0x99]));
+    assert.equal(includes(dataOf(record), secret), false);
   });
 
   it("restores a 27 x 132 screen", () => {
