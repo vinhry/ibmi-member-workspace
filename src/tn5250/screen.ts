@@ -194,6 +194,8 @@ export class Screen {
   private formatNumber = 1;
   private revisionNumber = 0;
   private notes: string[] = [];
+  private notesAdded = 0;
+  private modifiedSent = 0;
   private styleCache: { revision: number; attributes: Uint8Array } | undefined;
 
   constructor(codec: ScreenCodec, options: ScreenOptions = {}) {
@@ -236,6 +238,14 @@ export class Screen {
   /** Unsupported and malformed things met in the data stream, oldest first. */
   get errors(): readonly string[] {
     return [...this.notes];
+  }
+  /** How many notes were ever added to `errors`, including those since dropped. */
+  get errorCount(): number {
+    return this.notesAdded;
+  }
+  /** How many modified fields the last answer to a read carried; 0 when its AID sends no field data. */
+  get modifiedFieldsSent(): number {
+    return this.modifiedSent;
   }
 
   /** Applies one unframed record from the IBM i. Never throws: problems come back in `error` and `errors`. */
@@ -934,9 +944,11 @@ export class Screen {
     const bytes: number[] = [row, column, aid];
     const sendsData = command === COMMAND.READ_IMMEDIATE || command === COMMAND.READ_MODIFIED_IMMEDIATE_ALTERNATE || (DATA_AIDS.has(aid) && !this.maskedBySoh(aid));
     if (!sendsData) {
+      this.modifiedSent = 0;
       return Buffer.from(bytes);
     }
     const modified = this.table.filter((field) => (field.ffw & FFW.MDT) !== 0);
+    this.modifiedSent = modified.length;
     switch (command) {
       case COMMAND.READ_INPUT_FIELDS:
       case COMMAND.READ_IMMEDIATE:
@@ -1299,6 +1311,7 @@ export class Screen {
 
   private note(message: string): void {
     this.notes.push(message);
+    this.notesAdded++;
     if (this.notes.length > MAX_NOTES) {
       this.notes.shift();
     }

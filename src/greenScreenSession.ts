@@ -5,14 +5,16 @@
  * Kept free of the `vscode` module so it can be unit tested.
  *
  * What is sent to the IBM i (keystrokes, passwords) never leaves this class except as bytes written
- * to the stream: it is not logged, captured or passed to any listener.
+ * to the stream: it is not logged, captured or passed to any listener. The trace and record summary
+ * listeners learn only which AID key was pressed and how many fields were modified, never what the
+ * fields hold or how long a record carrying them is.
  */
 
 import { createHash } from "node:crypto";
-import { parseRecord } from "./tn5250/dataStream";
+import { AID, AID_NONE, buildQueryReply, type Command, COMMAND, HEADER_FLAG, hex, OPCODE, parseRecord, parseStream } from "./tn5250/dataStream";
 import type { DeviceCodePage } from "./tn5250/ebcdic";
 import { type AidKey, type EditKey, type EditResult, Screen, type ScreenCodec } from "./tn5250/screen";
-import { TelnetConnection } from "./tn5250/telnet";
+import { TelnetConnection, TERMINAL_TYPE_24X80, TERMINAL_TYPE_27X132 } from "./tn5250/telnet";
 
 /** How long the IBM i has to send its first screen. */
 export const CONNECT_TIMEOUT_MS = 30_000;
@@ -48,6 +50,10 @@ export interface GreenScreenOptions {
   connectTimeoutMs?: number;
   /** Receives each record the IBM i sends, for debugging. Never given anything sent to the IBM i. */
   onHostRecord?: (record: Buffer) => void;
+  /** Receives a line for each Telnet negotiation step, the first screen, a screen size change and each problem in the data stream. */
+  trace?: (line: string) => void;
+  /** Receives one line per record received or sent: its opcode and commands, or which key and how many fields; never their contents. */
+  onRecordSummary?: (line: string) => void;
 }
 
 export interface ScreenChange {
@@ -72,6 +78,9 @@ export class GreenScreenSession {
   private readonly endListeners: Array<(reason: string) => void> = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private started = false;
+  private readonly startedAt = Date.now();
+  /** The screen size once the first screen arrived, for noting a change. */
+  private size: string | undefined;
   private endReason: string | undefined;
 
   constructor(private readonly stream: SessionStream, private readonly options: GreenScreenOptions) {
@@ -169,6 +178,9 @@ export class GreenScreenSession {
       return;
     }
     const out = this.telnet.receive(chunk);
+    for (const note of out.notes) {
+      this.options.trace?.(note);
+    }
     for (const reply of out.replies) {
       this.write(reply);
     }
@@ -221,15 +233,89 @@ export class GreenScreenSession {
         this.timer = undefined;
       }
     }
+    const summary = this.options.onRecordSummary;
+    const commands = summary || this.size === undefined ? parseStream(parsed.data).commands : [];
+    summary?.(`host: ${nameOf(OPCODE, parsed.header.opcode) ?? `opcode 0x${hex(parsed.header.opcode)}`}: ${commands.map(commandName).join(", ") || "no commands"}`);
+    const notesBefore = this.model.errorCount;
     const result = this.model.apply(record);
+    this.traceScreen(commands);
+    this.traceNotes(this.model.errorCount - notesBefore, result.error !== undefined);
     for (const response of result.responses) {
+      const sent = parseRecord(response);
+      if (!("error" in sent) && (sent.header.flags & HEADER_FLAG.ERR) !== 0) {
+        this.options.trace?.(`sent negative response ${hex(sent.data.readUInt32BE(0), 8)}: ${result.error}`);
+      }
       this.send(response);
     }
     return { alarm: result.alarm === true, ...(result.error ? { error: result.error } : {}) };
   }
 
+  /** The first screen and its size, then any change of size. */
+  private traceScreen(commands: Command[]): void {
+    const size = `${this.model.rows} x ${this.model.columns}`;
+    if (this.size === undefined) {
+      if (commands.some((command) => command.kind === "writeToDisplay")) {
+        this.size = size;
+        this.options.trace?.(`first screen after ${Date.now() - this.startedAt} ms, ${size}`);
+      }
+    } else if (size !== this.size) {
+      this.size = size;
+      this.options.trace?.(`screen size changed to ${size}`);
+    }
+  }
+
+  /** The screen's new notes, without the one for a rejected data stream, which is reported as a change error. */
+  private traceNotes(added: number, rejected: boolean): void {
+    const notes = this.model.errors;
+    const fresh = notes.slice(Math.max(0, notes.length - added), rejected ? -1 : undefined);
+    for (const note of fresh) {
+      this.options.trace?.(`note: ${note}`);
+    }
+  }
+
   private send(record: Buffer): void {
+    if (this.options.onRecordSummary && this.endReason === undefined) {
+      this.options.onRecordSummary(`sent: ${this.describeSent(record)}`);
+    }
     this.write(this.telnet.frame(record));
+  }
+
+  /** What a record built by the screen is, from its header and AID: never its field data or length. */
+  private describeSent(record: Buffer): string {
+    const parsed = parseRecord(record);
+    if ("error" in parsed) {
+      return "record";
+    }
+    const { header, data } = parsed;
+    if ((header.flags & HEADER_FLAG.ERR) !== 0) {
+      return `negative response ${hex(data.readUInt32BE(0), 8)}`;
+    }
+    if ((header.flags & HEADER_FLAG.SRQ) !== 0) {
+      return "SYSREQ";
+    }
+    if ((header.flags & HEADER_FLAG.ATN) !== 0) {
+      return "ATTN";
+    }
+    switch (header.opcode) {
+      case OPCODE.CANCEL_INVITE:
+        return "Cancel Invite";
+      case OPCODE.SAVE_SCREEN:
+        return "SAVE SCREEN reply";
+      case OPCODE.PUT_GET: {
+        const aid = data[2];
+        if (aid === AID_NONE) {
+          return "Read Immediate reply";
+        }
+        const fields = this.model.modifiedFieldsSent;
+        return `AID ${nameOf(AID, aid) ?? `0x${hex(aid)}`}, ${fields} modified field${fields === 1 ? "" : "s"}`;
+      }
+      case OPCODE.NO_OP:
+        return record.equals(buildQueryReply({ wide: this.options.wide }))
+          ? `Query reply (${this.options.wide ? TERMINAL_TYPE_27X132 : TERMINAL_TYPE_24X80})`
+          : "READ SCREEN reply";
+      default:
+        return `opcode 0x${hex(header.opcode)}`;
+    }
   }
 
   private write(data: Buffer): void {
@@ -248,6 +334,68 @@ export class GreenScreenSession {
       listener(change);
     }
   }
+}
+
+/** The name of `code` in a table such as OPCODE or AID. */
+function nameOf(table: Record<string, number>, code: number): string | undefined {
+  return Object.entries(table).find(([, value]) => value === code)?.[0];
+}
+
+/** A command's name as the manual gives it, such as "WRITE TO DISPLAY". */
+function commandName(command: Command): string {
+  let code: number;
+  switch (command.kind) {
+    case "clearUnit":
+      code = COMMAND.CLEAR_UNIT;
+      break;
+    case "clearUnitAlternate":
+      code = COMMAND.CLEAR_UNIT_ALTERNATE;
+      break;
+    case "clearFormatTable":
+      code = COMMAND.CLEAR_FORMAT_TABLE;
+      break;
+    case "writeToDisplay":
+      code = COMMAND.WRITE_TO_DISPLAY;
+      break;
+    case "writeErrorCode":
+      code = command.window ? COMMAND.WRITE_ERROR_CODE_TO_WINDOW : COMMAND.WRITE_ERROR_CODE;
+      break;
+    case "read":
+    case "readImmediate":
+      code = command.command;
+      break;
+    case "readScreen":
+      code = COMMAND.READ_SCREEN;
+      break;
+    case "saveScreen":
+      code = COMMAND.SAVE_SCREEN;
+      break;
+    case "restoreScreen":
+      code = COMMAND.RESTORE_SCREEN;
+      break;
+    case "roll":
+      code = COMMAND.ROLL;
+      break;
+    case "query":
+      return "WRITE STRUCTURED FIELD (QUERY)";
+    case "unsupported":
+      return `unsupported ${command.what}`;
+  }
+  return (nameOf(COMMAND, code) ?? `command 0x${hex(code)}`).replaceAll("_", " ");
+}
+
+/** The SSH error behind a failure to open the connection, with ssh2's `reason` and `level` when it sets them. */
+export function tunnelErrorDetail(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const { reason, level } = typeof error === "object" && error !== null ? (error as { reason?: unknown; level?: unknown }) : {};
+  const parts = [text];
+  if (reason !== undefined && reason !== "") {
+    parts.push(`reason ${String(reason)}`);
+  }
+  if (level !== undefined && level !== "") {
+    parts.push(`level ${String(level)}`);
+  }
+  return parts.join(", ");
 }
 
 /** The plain message for a failure to open the connection to the IBM i's Telnet server through SSH. */

@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { ForwardedChannel, ForwardingUnsupportedError, getConnection, onConnectionChange, openIBMiChannel } from "../codeForIBMi";
-import { deviceNamePrefix, freeDeviceName, GreenScreenSession, MAX_DEVICE_SLOTS, tunnelFailureMessage } from "../greenScreenSession";
+import { deviceNamePrefix, freeDeviceName, GreenScreenSession, MAX_DEVICE_SLOTS, tunnelErrorDetail, tunnelFailureMessage } from "../greenScreenSession";
 import { openGreenScreenView } from "../greenScreenView";
 import { codecFor, DEVICE_CODE_PAGES } from "../tn5250/ebcdic";
 import { TERMINAL_TYPE_24X80, TERMINAL_TYPE_27X132 } from "../tn5250/telnet";
@@ -54,6 +54,9 @@ export function registerGreenScreenCommands(ctx: CommandContext): void {
       } catch (err) {
         const message = err instanceof ForwardingUnsupportedError ? err.message : tunnelFailureMessage(err);
         ctx.log.appendLine(`[5250] Could not open a green screen on ${system}: ${message}`);
+        if (!(err instanceof ForwardingUnsupportedError)) {
+          ctx.log.appendLine(`[5250] SSH error: ${tunnelErrorDetail(err)}`);
+        }
         vscode.window.showErrorMessage(message);
         return;
       }
@@ -74,16 +77,40 @@ export function registerGreenScreenCommands(ctx: CommandContext): void {
         vscode.window.showErrorMessage(`${MAX_DEVICE_SLOTS} green screens are already open on ${system} in this window. Close one and try again.`);
         return;
       }
+      const trace = (line: string) => ctx.log.appendLine(`[5250] ${deviceName}: ${line}`);
+      // Which channel event ended the session, and an error that comes after it.
+      let firstChannelEvent: string | undefined;
+      let channelError: string | undefined;
+      let ended = false;
+      const channelEvent = (event: string, error?: Error) => {
+        if (ended) {
+          if (error) {
+            trace(`channel error after the session ended: ${error.message}`);
+          }
+          return;
+        }
+        firstChannelEvent ??= event;
+        channelError ??= error?.message;
+      };
       const session = new GreenScreenSession(
         {
           write: (data) => void opened.write(data),
           end: () => void opened.destroy(),
           onData: (listener) => void opened.on("data", listener),
           onClose: (listener) => {
-            opened.on("end", listener);
-            opened.on("close", listener);
+            opened.on("end", () => {
+              channelEvent("end");
+              listener();
+            });
+            opened.on("close", () => {
+              channelEvent("close");
+              listener();
+            });
           },
-          onError: (listener) => void opened.on("error", listener),
+          onError: (listener) => void opened.on("error", (error) => {
+            channelEvent("error", error);
+            listener(error);
+          }),
         },
         {
           codec,
@@ -92,6 +119,8 @@ export function registerGreenScreenCommands(ctx: CommandContext): void {
           deviceName,
           codePage: DEVICE_CODE_PAGES.get(SCREEN_CCSID),
           onHostRecord: capture ? (record) => ctx.log.appendLine(`[5250 host] ${deviceName} ${record.toString("hex")}`) : undefined,
+          trace,
+          onRecordSummary: capture ? trace : undefined,
         }
       );
       sessions.add(session);
@@ -102,10 +131,14 @@ export function registerGreenScreenCommands(ctx: CommandContext): void {
         }
       });
       session.onDidEnd((reason) => {
+        ended = true;
         sessions.delete(session);
+        if (firstChannelEvent) {
+          trace(`channel ${firstChannelEvent} came first${channelError ? `: ${channelError}` : ""}`);
+        }
         ctx.log.appendLine(`[5250] Session ${deviceName} on ${system} ended: ${reason}`);
       });
-      openGreenScreenView(session, title);
+      openGreenScreenView(session, title, (message) => trace(`view error: ${message}`));
     })
   );
 }

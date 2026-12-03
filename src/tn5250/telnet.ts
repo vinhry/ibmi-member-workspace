@@ -1,7 +1,8 @@
 /**
  * Telnet layer of a TN5250 client (RFC 854, 856, 885, 1091, 1572, 1205, 2877): bytes in, bytes out,
  * no sockets. It answers the IBM i's option negotiation, splits the stream into records ended by
- * IAC EOR and frames outgoing records. Kept free of the `vscode` module so it can be unit tested.
+ * IAC EOR and frames outgoing records. Each step of the negotiation is described in `notes`, for
+ * the log. Kept free of the `vscode` module so it can be unit tested.
  */
 
 import type { DeviceCodePage } from "./ebcdic";
@@ -31,11 +32,15 @@ const OPT_TERMINAL_TYPE = 24;
 const OPT_EOR = 25;
 const OPT_NEW_ENVIRON = 39;
 
+const VERBS: Record<number, string> = { [DO]: "DO", [DONT]: "DONT", [WILL]: "WILL", [WONT]: "WONT" };
+const OPTION_NAMES: Record<number, string> = { [OPT_BINARY]: "BINARY", [OPT_TERMINAL_TYPE]: "TERMINAL-TYPE", [OPT_EOR]: "EOR", [OPT_NEW_ENVIRON]: "NEW-ENVIRON" };
+
 /** Subnegotiation commands of TERMINAL-TYPE and NEW-ENVIRON. */
 const IS = 0;
 const SEND = 1;
 
 /** NEW-ENVIRON item types (RFC 1572); a name or value containing one of them is escaped. */
+const ENV_VAR = 0;
 const ENV_VALUE = 1;
 const ENV_ESC = 2;
 const ENV_USERVAR = 3;
@@ -62,6 +67,8 @@ export interface TelnetOutput {
   records: Buffer[];
   /** Set when the stream is unusable; the connection should be closed. */
   error?: string;
+  /** What the host asked for and what was answered, one line each; nothing from the records. */
+  notes: string[];
 }
 
 type State = "data" | "iac" | "negotiate" | "sb" | "sbIac";
@@ -94,7 +101,7 @@ export class TelnetConnection {
 
   /** Feeds bytes from the host; a chunk may end anywhere, including inside a command. */
   receive(chunk: Buffer): TelnetOutput {
-    const out: TelnetOutput = { replies: [], records: [] };
+    const out: TelnetOutput = { replies: [], records: [], notes: [] };
     if (this.failure) {
       out.error = this.failure;
       return out;
@@ -216,36 +223,45 @@ export class TelnetConnection {
     return option === OPT_BINARY || option === OPT_EOR || option === OPT_TERMINAL_TYPE;
   }
 
-  /** A request for a state already in effect is not answered, so two sides cannot loop. */
   private negotiate(command: number, option: number, out: TelnetOutput): void {
+    const wasReady = this.ready;
+    const answer = this.answer(command, option);
+    if (answer !== undefined) {
+      out.replies.push(Buffer.from([IAC, answer, option]));
+    }
+    out.notes.push(`telnet: IBM i ${VERBS[command]} ${optionName(option)}, ${answer === undefined ? "already in effect, not answered" : `answered ${VERBS[answer]}`}`);
+    if (!wasReady && this.ready) {
+      out.notes.push("telnet: negotiation complete, BINARY and EOR agreed both ways");
+    }
+  }
+
+  /** A request for a state already in effect is not answered, so two sides cannot loop. */
+  private answer(command: number, option: number): number | undefined {
     switch (command) {
       case DO:
         if (!this.weAccept(option)) {
-          out.replies.push(Buffer.from([IAC, WONT, option]));
-        } else if (!this.us.has(option)) {
+          return WONT;
+        }
+        if (!this.us.has(option)) {
           this.us.add(option);
-          out.replies.push(Buffer.from([IAC, WILL, option]));
+          return WILL;
         }
-        break;
+        return undefined;
       case DONT:
-        if (this.us.delete(option)) {
-          out.replies.push(Buffer.from([IAC, WONT, option]));
-        }
-        break;
+        return this.us.delete(option) ? WONT : undefined;
       case WILL:
         if (!this.theyMayDo(option)) {
-          out.replies.push(Buffer.from([IAC, DONT, option]));
-        } else if (!this.them.has(option)) {
+          return DONT;
+        }
+        if (!this.them.has(option)) {
           this.them.add(option);
-          out.replies.push(Buffer.from([IAC, DO, option]));
+          return DO;
         }
-        break;
+        return undefined;
       case WONT:
-        if (this.them.delete(option)) {
-          out.replies.push(Buffer.from([IAC, DONT, option]));
-        }
-        break;
+        return this.them.delete(option) ? DONT : undefined;
     }
+    return undefined;
   }
 
   /** The user variables we send, DEVNAME first. KBDTYPE goes with CODEPAGE and CHARSET, which the host ignores without it. */
@@ -262,9 +278,14 @@ export class TelnetConnection {
   }
 
   private answerSubnegotiation(out: TelnetOutput): void {
-    const [option, command] = this.subnegotiation;
+    const [option, command, ...list] = this.subnegotiation;
     this.subnegotiation.length = 0;
-    if (command !== SEND || !this.us.has(option)) {
+    if (command !== SEND) {
+      out.notes.push(`telnet: IBM i sent a ${optionName(option)} subnegotiation, ignored`);
+      return;
+    }
+    if (!this.us.has(option)) {
+      out.notes.push(`telnet: IBM i asked for ${optionName(option)} before it was agreed, not answered`);
       return;
     }
     if (option === OPT_TERMINAL_TYPE) {
@@ -273,20 +294,46 @@ export class TelnetConnection {
         Buffer.from(this.options.terminalType, "ascii"),
         Buffer.from([IAC, SE]),
       ]));
+      out.notes.push(`telnet: IBM i asked for the terminal type, sent ${this.options.terminalType}`);
     } else if (option === OPT_NEW_ENVIRON) {
-      // The host's list of wanted variables is not read: these are the only ones we define.
+      // The host's list of wanted variables is only logged: these are the only ones we define.
       const parts = [bytes(IAC, SB, OPT_NEW_ENVIRON, IS)];
       for (const [name, value] of this.environment()) {
         parts.push(bytes(ENV_USERVAR), escapeEnvironment(name), bytes(ENV_VALUE), escapeEnvironment(value));
       }
       parts.push(bytes(IAC, SE));
       out.replies.push(Buffer.concat(parts));
+      const sent = this.environment().map(([name, value]) => `${name}=${value}`).join(", ");
+      out.notes.push(`telnet: IBM i asked for NEW-ENVIRON ${requestedVariables(list)}, sent USERVAR ${sent}`);
     }
   }
 }
 
 function bytes(...values: number[]): Buffer {
   return Buffer.from(values);
+}
+
+function optionName(option: number): string {
+  return OPTION_NAMES[option] ?? `option ${option}`;
+}
+
+/** The variables a NEW-ENVIRON SEND asks for, such as "VAR USER, USERVAR"; a type without a name asks for all of that type. */
+function requestedVariables(list: number[]): string {
+  const items: Array<{ type: string; name: string }> = [];
+  for (let i = 0; i < list.length; i++) {
+    let byte = list[i];
+    if (byte === ENV_VAR || byte === ENV_USERVAR) {
+      items.push({ type: byte === ENV_VAR ? "VAR" : "USERVAR", name: "" });
+      continue;
+    }
+    if (byte === ENV_ESC && i + 1 < list.length) {
+      byte = list[++i];
+    }
+    if (items.length > 0) {
+      items[items.length - 1].name += byte > 0x20 && byte < 0x7f ? String.fromCharCode(byte) : "?";
+    }
+  }
+  return items.length === 0 ? "all variables" : items.map(({ type, name }) => (name ? `${type} ${name}` : type)).join(", ");
 }
 
 /** A NEW-ENVIRON name or value: bytes 0-3 get an ESC prefix and IAC is doubled (RFC 1572). */

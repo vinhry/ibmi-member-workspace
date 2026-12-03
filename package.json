@@ -1712,7 +1712,7 @@
           "type": "boolean",
           "default": false,
           "scope": "application",
-          "description": "Write every record the IBM i sends to the green screen to the IBM i Member Workspace output panel, in hex, for troubleshooting. The output panel, which VS Code also saves in its log files on this computer, then holds what the IBM i sends, including screen contents, which can show values you typed when the IBM i displays them again. What you type is never written. Takes effect for the next session."
+          "description": "Write every record the IBM i sends to the green screen to the IBM i Member Workspace output panel, in hex and as a one-line list of its commands, and one line for each record sent to the IBM i, saying which key was pressed and how many fields were modified but never their contents, for troubleshooting. The output panel, which VS Code also saves in its log files on this computer, then holds what the IBM i sends, including screen contents, which can show values you typed when the IBM i displays them again. What you type is never written. Takes effect for the next session."
         },
         "ibmi-member-workspace.dependencies.suggestAfterCheckout": {
           "type": "boolean",

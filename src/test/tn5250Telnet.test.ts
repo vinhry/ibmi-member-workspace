@@ -123,6 +123,53 @@ describe("TelnetConnection negotiation", () => {
   });
 });
 
+describe("TelnetConnection notes", () => {
+  it("describe a full negotiation, the values sent and its completion", () => {
+    const connection = new TelnetConnection({
+      terminalType: TERMINAL_TYPE_24X80,
+      deviceName: "DEV1",
+      codePage: { keyboardType: "USB", codePage: "37", characterSet: "697" },
+    });
+    assert.deepEqual(connection.receive(HOST_NEGOTIATION).notes, [
+      "telnet: IBM i DO TERMINAL-TYPE, answered WILL",
+      "telnet: IBM i asked for the terminal type, sent IBM-3179-2",
+      "telnet: IBM i DO EOR, answered WILL",
+      "telnet: IBM i WILL EOR, answered DO",
+      "telnet: IBM i DO BINARY, answered WILL",
+      "telnet: IBM i WILL BINARY, answered DO",
+      "telnet: negotiation complete, BINARY and EOR agreed both ways",
+      "telnet: IBM i DO NEW-ENVIRON, answered WILL",
+      "telnet: IBM i asked for NEW-ENVIRON VAR, sent USERVAR DEVNAME=DEV1, KBDTYPE=USB, CODEPAGE=37, CHARSET=697",
+    ]);
+  });
+
+  it("name the variables a NEW-ENVIRON SEND asks for, escapes undone", () => {
+    const connection = newConnection("DEV1");
+    connection.receive(bytes(IAC, DO, NEW_ENVIRON));
+    const out = connection.receive(Buffer.concat([
+      bytes(IAC, SB, NEW_ENVIRON, SEND, 3), Buffer.from("DEVNAME"), bytes(3, 0x41, 2, 1, 0x42, 0, IAC, SE),
+    ]));
+    assert.deepEqual(out.notes, ["telnet: IBM i asked for NEW-ENVIRON USERVAR DEVNAME, USERVAR A?B, VAR, sent USERVAR DEVNAME=DEV1"]);
+  });
+
+  it("say when a request is refused, already in effect or not agreed", () => {
+    const connection = newConnection();
+    assert.deepEqual(connection.receive(bytes(IAC, DO, 1, IAC, WILL, BINARY, IAC, WILL, BINARY)).notes, [
+      "telnet: IBM i DO option 1, answered WONT",
+      "telnet: IBM i WILL BINARY, answered DO",
+      "telnet: IBM i WILL BINARY, already in effect, not answered",
+    ]);
+    assert.deepEqual(connection.receive(bytes(IAC, SB, NEW_ENVIRON, SEND, 0, IAC, SE)).notes, [
+      "telnet: IBM i asked for NEW-ENVIRON before it was agreed, not answered",
+    ]);
+  });
+
+  it("leave out what the records carry", () => {
+    const out = newConnection().receive(bytes(0xe2, 0xc5, 0xc3, IAC, EOR));
+    assert.deepEqual(out.notes, []);
+  });
+});
+
 describe("TelnetConnection records", () => {
   it("splits records at IAC EOR", () => {
     const connection = newConnection();
@@ -158,7 +205,7 @@ describe("TelnetConnection records", () => {
   it("reads a stream fed one byte at a time", () => {
     const stream = Buffer.concat([HOST_NEGOTIATION, bytes(1, IAC, IAC, IAC, EOR)]);
     const connection = newConnection("DEV1");
-    const merged: TelnetOutput = { replies: [], records: [] };
+    const merged: TelnetOutput = { replies: [], records: [], notes: [] };
     for (const byte of stream) {
       const out = connection.receive(bytes(byte));
       merged.replies.push(...out.replies);

@@ -7,6 +7,7 @@ import {
   type GreenScreenOptions,
   MAX_DEVICE_SLOTS,
   type SessionStream,
+  tunnelErrorDetail,
   tunnelFailureMessage,
 } from "../greenScreenSession";
 import { AID, buildRecord, CC2, COMMAND, ESC, OPCODE, ORDER, STRUCTURED_FIELD_CLASS, STRUCTURED_FIELD_QUERY } from "../tn5250/dataStream";
@@ -342,6 +343,146 @@ describe("green screen session", () => {
   });
 });
 
+/** A Write To Display that writes past the bottom of the screen: rejected with negative response 10050122. */
+const BAD_ADDRESS = buildRecord(OPCODE.OUTPUT_ONLY, Buffer.from([ESC, COMMAND.WRITE_TO_DISPLAY, 0x00, 0x00, ORDER.SBA, 30, 1]));
+
+/** A Write To Display with a WDSF create window, which is skipped. */
+const WINDOW = buildRecord(OPCODE.OUTPUT_ONLY, Buffer.from([ESC, COMMAND.WRITE_TO_DISPLAY, 0x00, 0x00, ORDER.WDSF, 0x00, 0x04, STRUCTURED_FIELD_CLASS, 0x51]));
+
+/** A session whose trace and record summary lines are collected. */
+function traced(options: Partial<GreenScreenOptions> = {}): ReturnType<typeof start> & { lines: string[]; summaries: string[] } {
+  const lines: string[] = [];
+  const summaries: string[] = [];
+  const started = start({ trace: (line) => lines.push(line), onRecordSummary: (line) => summaries.push(line), ...options });
+  return { ...started, lines, summaries };
+}
+
+describe("green screen session trace", () => {
+  it("reports the Telnet negotiation and the first screen with its size", () => {
+    const { stream, lines } = traced({ codePage: { keyboardType: "USB", codePage: "37", characterSet: "697" } });
+    stream.host(HOST_NEGOTIATION, framed(QUERY));
+    assert.ok(lines.includes("telnet: negotiation complete, BINARY and EOR agreed both ways"));
+    assert.ok(lines.includes(`telnet: IBM i asked for NEW-ENVIRON VAR, sent USERVAR DEVNAME=${DEVICE}, KBDTYPE=USB, CODEPAGE=37, CHARSET=697`));
+    assert.ok(lines.every((line) => !line.startsWith("first screen")), "a Query is not a screen");
+    stream.host(framed(SIGN_ON));
+    assert.equal(lines.filter((line) => line.startsWith("first screen")).length, 1);
+    assert.match(lines[lines.length - 1], /^first screen after \d+ ms, 24 x 80$/);
+  });
+
+  it("reports a change of screen size", () => {
+    const { stream, lines } = traced({ wide: true });
+    stream.host(HOST_NEGOTIATION, framed(SIGN_ON));
+    stream.host(framed(buildRecord(OPCODE.OUTPUT_ONLY, Buffer.from([ESC, COMMAND.CLEAR_UNIT_ALTERNATE, 0x00, ESC, COMMAND.WRITE_TO_DISPLAY, 0x00, 0x00]))));
+    assert.equal(lines[lines.length - 1], "screen size changed to 27 x 132");
+  });
+
+  it("reports a negative response with its code and the error", () => {
+    const { stream, lines, session } = traced();
+    const changes: string[] = [];
+    session.onDidChange((change) => changes.push(change.error ?? ""));
+    stream.host(HOST_NEGOTIATION, framed(SIGN_ON), framed(BAD_ADDRESS));
+    assert.equal(lines[lines.length - 1], "sent negative response 10050122: SBA row 30, column 1 is outside the screen");
+    assert.equal(lines.filter((line) => line.includes("outside the screen")).length, 1, "the rejection is not repeated as a note");
+    assert.equal(changes[changes.length - 1], "SBA row 30, column 1 is outside the screen");
+  });
+
+  it("reports each skipped order once, as it appears", () => {
+    const { stream, lines } = traced();
+    stream.host(HOST_NEGOTIATION, framed(SIGN_ON), framed(WINDOW));
+    stream.host(framed(SIGN_ON));
+    assert.deepEqual(lines.filter((line) => line.includes("WDSF")), ["note: unsupported: WDSF create window, skipped"]);
+  });
+
+  it("keeps reporting notes after the screen's list of them is full", () => {
+    const { stream, lines } = traced();
+    stream.host(HOST_NEGOTIATION, framed(SIGN_ON));
+    for (let i = 0; i < 120; i++) {
+      stream.host(framed(WINDOW));
+    }
+    assert.equal(lines.filter((line) => line.includes("WDSF")).length, 120);
+  });
+
+  it("summarizes records only when asked to", () => {
+    const lines: string[] = [];
+    const { stream, session } = start({ trace: (line) => lines.push(line) });
+    stream.host(HOST_NEGOTIATION, framed(QUERY), framed(SIGN_ON));
+    assert.ok(session.type("QSECOFR").ok);
+    assert.ok(session.aid("ENTER").ok);
+    assert.ok(lines.length > 0);
+    assert.ok(lines.every((line) => !line.startsWith("host:") && !line.startsWith("sent:")));
+  });
+
+  it("summarizes each record received and sent by opcode, commands, key and field count", () => {
+    const { stream, session, summaries } = traced();
+    stream.host(HOST_NEGOTIATION, framed(QUERY), framed(SIGN_ON));
+    assert.ok(session.type("QSECOFR").ok);
+    assert.ok(session.aid("ENTER").ok);
+    assert.ok(session.aid("SYSREQ").ok);
+    stream.host(
+      framed(buildRecord(OPCODE.SAVE_SCREEN, Buffer.from([ESC, COMMAND.SAVE_SCREEN]))),
+      framed(buildRecord(OPCODE.READ_IMMEDIATE, Buffer.from([ESC, COMMAND.READ_IMMEDIATE]))),
+      framed(buildRecord(OPCODE.CANCEL_INVITE)),
+      framed(BAD_ADDRESS),
+      framed(buildRecord(OPCODE.PUT_GET, Buffer.from([ESC, COMMAND.READ_SCREEN]))),
+      framed(SIGN_ON),
+    );
+    assert.ok(session.aid("F3").ok);
+    assert.deepEqual(summaries, [
+      "host: NO_OP: WRITE STRUCTURED FIELD (QUERY)",
+      "sent: Query reply (IBM-3179-2)",
+      "host: PUT_GET: CLEAR UNIT, WRITE TO DISPLAY, READ MDT FIELDS",
+      "sent: AID ENTER, 1 modified field",
+      "sent: SYSREQ",
+      "host: SAVE_SCREEN: SAVE SCREEN",
+      "sent: SAVE SCREEN reply",
+      "host: READ_IMMEDIATE: READ IMMEDIATE",
+      "sent: Read Immediate reply",
+      "host: CANCEL_INVITE: no commands",
+      "sent: Cancel Invite",
+      "host: OUTPUT_ONLY: WRITE TO DISPLAY",
+      "sent: negative response 10050122",
+      "host: PUT_GET: READ SCREEN",
+      "sent: READ SCREEN reply",
+      "host: PUT_GET: CLEAR UNIT, WRITE TO DISPLAY, READ MDT FIELDS",
+      "sent: AID F3, 0 modified fields",
+    ]);
+  });
+
+  it("never traces or summarizes what was typed, or the length of the record carrying it", () => {
+    const captured: Buffer[] = [];
+    const { stream, session, lines, summaries } = traced({ onHostRecord: (record) => captured.push(record) });
+    stream.host(HOST_NEGOTIATION, framed(SIGN_ON_PASSWORD));
+    stream.take();
+    assert.ok(session.type("QSECOFR").ok);
+    assert.ok(session.moveCursor(6, 10).ok);
+    assert.ok(session.type("SECRET").ok);
+    assert.ok(session.aid("ENTER").ok);
+    const sent = stream.take().subarray(0, -2);
+    const length = sent.readUInt16BE(0);
+    assert.equal(length, sent.length);
+    assert.equal(summaries[summaries.length - 1], "sent: AID ENTER, 2 modified fields");
+    const forbidden = ["QSECOFR", "SECRET"].flatMap((value) => {
+      const hex = Buffer.from(ebcdic(value)).toString("hex");
+      return [value, hex, hex.toUpperCase()];
+    });
+    const all = [...lines, ...summaries];
+    assert.ok(all.length > 0);
+    for (const line of all) {
+      for (const value of forbidden) {
+        assert.ok(!line.includes(value), `"${line}" contains ${value}`);
+      }
+    }
+    // The only number that varies is the time to the first screen, in a line of fixed form.
+    const timing = all.filter((line) => line.startsWith("first screen"));
+    assert.equal(timing.length, 1);
+    assert.match(timing[0], /^first screen after \d+ ms, 24 x 80$/);
+    const lengths = [String(length), String(length + 2), length.toString(16), length.toString(16).toUpperCase()];
+    for (const line of all.filter((line) => !line.startsWith("first screen"))) {
+      assert.ok(lengths.every((text) => !new RegExp(`\\b${text}\\b`).test(line)), `"${line}" contains the record length`);
+    }
+  });
+});
+
 describe("device names", () => {
   const prefix = deviceNamePrefix("machine-1", "QPGMR", "ibmi.example.com");
 
@@ -391,5 +532,12 @@ describe("tunnel failure messages", () => {
 
   it("passes other errors on", () => {
     assert.equal(tunnelFailureMessage(new Error("Not connected")), "Could not open the green screen: Not connected");
+  });
+
+  it("keep the SSH error with its reason and level for the log", () => {
+    assert.equal(tunnelErrorDetail(channelError("open failed", 1)), "(SSH) Channel open failure: open failed, reason 1");
+    assert.equal(tunnelErrorDetail(Object.assign(new Error("Keepalive timeout"), { level: "client-timeout" })), "Keepalive timeout, level client-timeout");
+    assert.equal(tunnelErrorDetail(Object.assign(new Error("(SSH) Channel open failure: server closed channel unexpectedly"), { reason: "" })), "(SSH) Channel open failure: server closed channel unexpectedly");
+    assert.equal(tunnelErrorDetail("Not connected"), "Not connected");
   });
 });

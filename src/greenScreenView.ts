@@ -5,6 +5,8 @@ import type { AidKey, EditKey, EditResult, ScreenColor } from "./tn5250/screen";
 
 /** Longest text accepted from the webview in one message: one key, or a pasted line. */
 const MAX_TEXT = 256;
+/** Longest script error message accepted from the webview. */
+const MAX_ERROR_TEXT = 500;
 /** The largest 5250 screen, 27 x 132. */
 const MAX_ROWS = 27;
 const MAX_COLUMNS = 132;
@@ -31,13 +33,15 @@ type Input =
   | { type: "key"; key: EditKey }
   | { type: "aid"; key: AidKey }
   | { type: "move"; row: number; column: number }
-  | { type: "arrow"; direction: Direction };
+  | { type: "arrow"; direction: Direction }
+  | { type: "error"; message: string };
 
 /**
  * Shows a green screen session in an editor tab. The webview only draws the screen and reports
- * keys; every key goes to the session, and closing the tab ends it.
+ * keys; every key goes to the session, and closing the tab ends it. Errors in its script go to
+ * `onViewError`.
  */
-export function openGreenScreenView(session: GreenScreenSession, title: string): vscode.WebviewPanel {
+export function openGreenScreenView(session: GreenScreenSession, title: string, onViewError: (message: string) => void): vscode.WebviewPanel {
   const panel = vscode.window.createWebviewPanel("ibmi-member-workspace.greenScreen", title, vscode.ViewColumn.Active, {
     enableScripts: true,
     localResourceRoots: [],
@@ -76,6 +80,10 @@ export function openGreenScreenView(session: GreenScreenSession, title: string):
       render();
       return;
     }
+    if (input.type === "error") {
+      onViewError(input.message);
+      return;
+    }
     const result = run(session, input);
     if (!result.ok) {
       post({ type: "refused", reason: result.reason });
@@ -88,7 +96,7 @@ export function openGreenScreenView(session: GreenScreenSession, title: string):
   return panel;
 }
 
-function run(session: GreenScreenSession, input: Exclude<Input, { type: "ready" }>): EditResult {
+function run(session: GreenScreenSession, input: Exclude<Input, { type: "ready" | "error" }>): EditResult {
   switch (input.type) {
     case "type":
       return session.type(input.text);
@@ -155,6 +163,10 @@ function parseInput(raw: unknown, session: GreenScreenSession): Input | undefine
     case "arrow":
       return typeof message.direction === "string" && DIRECTIONS.has(message.direction)
         ? { type: "arrow", direction: message.direction as Direction }
+        : undefined;
+    case "error":
+      return typeof message.message === "string"
+        ? { type: "error", message: message.message.slice(0, MAX_ERROR_TEXT).replace(/\p{Cc}/gu, " ") }
         : undefined;
     default:
       return undefined;
@@ -282,6 +294,18 @@ function html(nonce: string): string {
   function send(message) {
     vscode.postMessage(message);
   }
+
+  function reportError(message) {
+    send({ type: "error", message: String(message).slice(0, ${MAX_ERROR_TEXT}) });
+  }
+
+  window.addEventListener("error", function (e) {
+    reportError(e.message || "script error");
+  });
+
+  window.addEventListener("unhandledrejection", function (e) {
+    reportError(e.reason instanceof Error ? e.reason.message : String(e.reason));
+  });
 
   function span(row, text, style, extra) {
     const el = document.createElement("span");
