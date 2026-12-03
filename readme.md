@@ -488,7 +488,9 @@ Keys VS Code would use as shortcuts (Ctrl+key, and Alt+key outside macOS) aren't
 
 **Not supported yet.** Windows and selection fields: the extension tells the IBM i its display has no enhanced interface, so they arrive as plain fields. Code pages other than CCSID 37.
 
-**Privacy.** What you type, passwords included, is sent to the IBM i and never logged. Fields the IBM i marks as non-display, such as passwords, show as asterisks on screen. When the IBM i saves the screen to show something over it, such as a break message, a password you typed but haven't sent is left out, so type it again after the screen comes back. The **Green Screen: Capture Host Records** setting (off by default, for troubleshooting) writes every record the IBM i sends, in hex, to the IBM i Member Workspace output panel, which VS Code also saves in its log files on this computer. That holds screen contents, which can include values you typed when the IBM i displays them again; it never holds what you type. Session starts, ends and failures are logged without screen data in any case.
+**Troubleshooting.** The IBM i Member Workspace output panel shows each session's `[5250]` lines: the Telnet negotiation with the IBM i (the terminal type, device name and code page sent), how long the first screen took, anything in the IBM i's data stream the extension rejected or skipped, the SSH error when a session can't open, and how the session ended. With **Green Screen: Capture Host Records** on, it also shows one line per record: the commands the IBM i sent, and for each record sent to the IBM i, which key was pressed and how many fields were modified. Include these lines when you report a problem.
+
+**Privacy.** What you type, passwords included, is sent to the IBM i and never logged. Fields the IBM i marks as non-display, such as passwords, show as asterisks on screen. When the IBM i saves the screen to show something over it, such as a break message, a password you typed but haven't sent is left out, so type it again after the screen comes back. The **Green Screen: Capture Host Records** setting (off by default, for troubleshooting) writes every record the IBM i sends, in hex, to the IBM i Member Workspace output panel, which VS Code also saves in its log files on this computer. That holds screen contents, which can include values you typed when the IBM i displays them again; it never holds what you type. Only the hex lines hold screen contents; the other `[5250]` lines never hold screen data or what you type.
 
 ### Compare With
 
@@ -587,7 +589,7 @@ Settings marked *User settings only* are read from your user settings alone, so 
 | Setting | Default | Description |
 |---------|---------|-------------|
 | `ibmi-member-workspace.greenScreen.screenSize` | `24x80` | Screen size of the green screen: `24x80` or `27x132`. User settings only. Takes effect for the next session. |
-| `ibmi-member-workspace.greenScreen.captureHostRecords` | `false` | Write every record the IBM i sends to the green screen to the output panel, in hex, for troubleshooting. VS Code also saves the output panel in its log files. What you type is never written. User settings only. Takes effect for the next session. See **Green Screen**. |
+| `ibmi-member-workspace.greenScreen.captureHostRecords` | `false` | Write every record the IBM i sends to the green screen to the output panel, in hex, with a line listing its commands, and a line for each record sent saying which key was pressed and how many fields were modified, for troubleshooting. VS Code also saves the output panel in its log files. What you type is never written. User settings only. Takes effect for the next session. See **Green Screen**. |
 
 ### AI agents and IBM Bob
 
