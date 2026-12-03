@@ -57,7 +57,7 @@ export function registerGreenScreenCommands(ctx: CommandContext): void {
         vscode.window.showErrorMessage(message);
         return;
       }
-      if (!getConnection()) {
+      if (getConnection() !== connection) {
         channel.destroy();
         vscode.window.showErrorMessage("Code for IBM i disconnected while the green screen was opening.");
         return;
