@@ -67,7 +67,7 @@ export interface ScreenChange {
 /** The screen's readers; input goes through the session so its records are sent. */
 export type ScreenView = Pick<
   Screen,
-  "rows" | "columns" | "revision" | "cursor" | "keyboardLocked" | "readPending" | "messageWaiting" | "message" | "errors" | "cell" | "fields" | "toText"
+  "rows" | "columns" | "revision" | "format" | "cursor" | "keyboardLocked" | "readPending" | "messageWaiting" | "message" | "errors" | "cell" | "fields" | "toText"
 >;
 
 export class GreenScreenSession {
@@ -106,13 +106,14 @@ export class GreenScreenSession {
     return this.endReason;
   }
 
-  onDidChange(listener: (change: ScreenChange) => void): void {
-    this.changeListeners.push(listener);
+  /** Returns a function that removes the listener. */
+  onDidChange(listener: (change: ScreenChange) => void): () => void {
+    return subscribe(this.changeListeners, listener);
   }
 
-  /** Runs once, when the session ends for any reason. */
-  onDidEnd(listener: (reason: string) => void): void {
-    this.endListeners.push(listener);
+  /** Runs once, when the session ends for any reason. Returns a function that removes the listener. */
+  onDidEnd(listener: (reason: string) => void): () => void {
+    return subscribe(this.endListeners, listener);
   }
 
   type(text: string): EditResult {
@@ -131,6 +132,11 @@ export class GreenScreenSession {
     return this.input(() => this.model.aid(key));
   }
 
+  /** Replaces the whole value of input field `id`, as typing it and pressing Field Exit would. */
+  setField(id: number, value: string): EditResult {
+    return this.input(() => this.model.setField(id, value));
+  }
+
   /** Ends the session and closes the stream. Later calls do nothing. */
   end(reason: string): void {
     if (this.endReason !== undefined) {
@@ -146,7 +152,7 @@ export class GreenScreenSession {
     } catch {
       // Already closed.
     }
-    for (const listener of this.endListeners) {
+    for (const listener of [...this.endListeners]) {
       listener(reason);
     }
   }
@@ -330,7 +336,7 @@ export class GreenScreenSession {
   }
 
   private changed(change: ScreenChange): void {
-    for (const listener of this.changeListeners) {
+    for (const listener of [...this.changeListeners]) {
       listener(change);
     }
   }
@@ -382,6 +388,17 @@ function commandName(command: Command): string {
       return `unsupported ${command.what}`;
   }
   return (nameOf(COMMAND, code) ?? `command 0x${hex(code)}`).replaceAll("_", " ");
+}
+
+/** Adds `listener` to `listeners`; the function returned removes it. */
+function subscribe<T>(listeners: T[], listener: T): () => void {
+  listeners.push(listener);
+  return () => {
+    const index = listeners.indexOf(listener);
+    if (index >= 0) {
+      listeners.splice(index, 1);
+    }
+  };
 }
 
 /** The SSH error behind a failure to open the connection, with ssh2's `reason` and `level` when it sets them. */

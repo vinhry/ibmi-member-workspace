@@ -16,6 +16,10 @@ export interface McpTool {
   inputSchema: Record<string, unknown>;
   /** True for tools that never write anything, not even a local reference copy. */
   readOnly: boolean;
+  /** True for tools whose effects can't be undone, such as keys sent to a green screen. False when not given. */
+  destructive?: boolean;
+  /** False for tools where calling again with the same arguments does more. True when not given. */
+  idempotent?: boolean;
   /** `signal` is aborted when the client stops waiting (it disconnected or timed out). */
   call(args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
 }
@@ -94,8 +98,8 @@ export async function handleMessage(
           annotations: {
             title: tool.title,
             readOnlyHint: tool.readOnly,
-            destructiveHint: false,
-            idempotentHint: true,
+            destructiveHint: tool.destructive ?? false,
+            idempotentHint: tool.idempotent ?? true,
             openWorldHint: false,
           },
         })),

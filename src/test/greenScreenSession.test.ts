@@ -247,6 +247,32 @@ describe("green screen session", () => {
     assert.equal(stream.written.length, 0);
   });
 
+  it("sets a whole field's value and sends it with the next AID", () => {
+    const { stream, session } = signedOn();
+    assert.deepEqual(session.setField(1, "QSECOFR"), { ok: true });
+    assert.equal(stream.written.length, 0, "setting a field alone sends nothing");
+    assert.equal(session.setField(9, "X").ok, false);
+    assert.ok(session.aid("ENTER").ok);
+    assert.ok(stream.take().includes(Buffer.from(ebcdic("QSECOFR"))));
+  });
+
+  it("stops calling a listener once it is removed, even while listeners run", () => {
+    const { stream, session } = start();
+    const calls: string[] = [];
+    const offFirst = session.onDidChange(() => {
+      calls.push("first");
+      offFirst();
+    });
+    session.onDidChange(() => calls.push("second"));
+    stream.host(HOST_NEGOTIATION, framed(SIGN_ON));
+    stream.host(framed(SIGN_ON));
+    assert.deepEqual(calls, ["first", "second", "second"]);
+    const offEnd = session.onDidEnd(() => calls.push("end"));
+    offEnd();
+    session.end("done");
+    assert.equal(calls.includes("end"), false);
+  });
+
   it("ends the session with a reason when the Telnet stream breaks", () => {
     const { stream, session, ends } = start();
     stream.host(HOST_NEGOTIATION);

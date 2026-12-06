@@ -24,11 +24,23 @@ import {
 } from "../codeForIBMi";
 import { withDeadline } from "../deadline";
 import { errorMessage } from "../errors";
+import { GreenScreenAgentSessions, blockedCommandList } from "../greenScreenAgent";
 import { systemKey } from "../types";
 import { readCheckoutText } from "../localPath";
 import { bringReferenceCopiesFor } from "./checkout";
 import { CommandContext } from "./context";
 import { lookupDependencies, searchLibraries } from "./dependencies";
+import { agentEnvironment, askGreenScreenPassword, greenScreenActivity, openAgentGreenScreen } from "./greenScreen";
+
+/** The setting that lets agents use the green screen tools. */
+export const GREEN_SCREEN_AGENT_SETTING = "ibmi-member-workspace.greenScreen.agentTools";
+/** The setting listing commands agents may not type into a green screen. */
+const BLOCKED_COMMANDS_SETTING = "ibmi-member-workspace.greenScreen.agentBlockedCommands";
+
+/** Whether the user's settings let agents drive green screens; only user settings are read. */
+export function greenScreenToolsEnabled(): boolean {
+  return vscode.workspace.getConfiguration("ibmi-member-workspace").get<boolean>("greenScreen.agentTools", false);
+}
 
 export interface ResearchServerOptions {
   /** Prefix of this host's secret and workspaceState keys: "bob" in IBM Bob, "agents" in VS Code. */
@@ -59,9 +71,27 @@ export class ResearchServer implements vscode.Disposable {
   private currentToken: string | undefined;
   private lastStartError: string | undefined;
   readonly tools: McpTool[];
+  /** Green screens the agents opened; they end when the server stops. */
+  private readonly greenScreens: GreenScreenAgentSessions;
+  private readonly settingsListener: vscode.Disposable;
 
   constructor(private readonly ctx: CommandContext, private readonly options: ResearchServerOptions) {
-    this.tools = createTools(ctx, options.whereUsedSetting);
+    this.greenScreens = new GreenScreenAgentSessions({
+      enabled: greenScreenToolsEnabled,
+      setting: GREEN_SCREEN_AGENT_SETTING,
+      blockedCommands: () => blockedCommandList(vscode.workspace.getConfiguration("ibmi-member-workspace").get("greenScreen.agentBlockedCommands")),
+      blockedSetting: BLOCKED_COMMANDS_SETTING,
+      open: () => openAgentGreenScreen(ctx),
+      askPassword: askGreenScreenPassword,
+      activity: greenScreenActivity,
+      environment: agentEnvironment,
+    });
+    this.tools = [...createTools(ctx, options.whereUsedSetting), ...this.greenScreens.tools()];
+    this.settingsListener = vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration(GREEN_SCREEN_AGENT_SETTING) && !greenScreenToolsEnabled()) {
+        void this.greenScreens.closeAll("The green screen tools were turned off.");
+      }
+    });
   }
 
   get port(): number | undefined {
@@ -130,6 +160,9 @@ export class ResearchServer implements vscode.Disposable {
 
   /** Stops without redrawing: on shutdown the views may already be gone. */
   dispose(): void {
+    this.settingsListener.dispose();
+    // The extension is stopping: no time to sign off. Ended first, so halt finds none to sign off.
+    this.greenScreens.endAll("The extension was stopped.");
     this.halt();
   }
 
@@ -138,6 +171,8 @@ export class ResearchServer implements vscode.Disposable {
     this.starting = undefined;
     this.server?.dispose();
     this.server = undefined;
+    // No agent can reach them any more; signed off so their IBM i jobs end.
+    void this.greenScreens.closeAll("The research tools stopped.");
     this.currentPort = undefined;
   }
 

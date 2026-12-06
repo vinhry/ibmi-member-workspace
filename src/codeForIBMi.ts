@@ -275,6 +275,15 @@ export function connectionLibraryList(): string[] {
   return [...new Set(libraries)];
 }
 
+/** The connection's current library and library list, kept apart and upper case; empty when not connected. */
+export function connectionLibraries(): { currentLibrary?: string; libraryList: string[] } {
+  const config = getConnection()?.getConfig();
+  return {
+    currentLibrary: config?.currentLibrary ? config.currentLibrary.toUpperCase() : undefined,
+    libraryList: (config?.libraryList ?? []).filter(Boolean).map((library) => library.toUpperCase()),
+  };
+}
+
 /** Members looked up per SQL statement, to keep the statement and its bindings small. */
 const MEMBERS_PER_LOOKUP = 100;
 

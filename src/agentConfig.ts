@@ -167,7 +167,7 @@ export function codexServerLines(port: number, token: string): string[] {
     `[mcp_servers.${MCP_SERVER_NAME}]`,
     `url = "${serverUrl(port)}"`,
     `http_headers = { "Authorization" = "Bearer ${token}" }`,
-    // Every tool only reads the IBM i; the user agreed to this when connecting.
+    // The research tools only read the IBM i, and the green screen tools work only when the user turned them on; the user agreed to this when connecting.
     `default_tools_approval_mode = "approve"`,
   ];
 }

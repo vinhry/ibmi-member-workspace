@@ -19,7 +19,8 @@ import { errorMessage } from "../errors";
 import { pasteIntoChat } from "./chatPaste";
 import { CommandContext } from "./context";
 import { hasMembersToInvestigate, investigatedMembers, trackCheckoutPaths, warnLeftOut } from "./investigate";
-import { ResearchServer } from "./researchServer";
+import { ResearchServer, greenScreenToolsEnabled } from "./researchServer";
+import { toolsReachNote } from "../greenScreenAgent";
 
 /**
  * workspaceState key of the folders the user connected on this computer. Only those are kept up
@@ -190,7 +191,8 @@ export function registerBobCommands(ctx: CommandContext): void {
           modal: true,
           detail:
             `This adds the "${MCP_SERVER_NAME}" server to .bob/mcp.json with a token that only works on this computer, ` +
-            "and, in a Git repository, keeps that file out of commits. Don't commit or share .bob/mcp.json.\n\nThe tools only read the IBM i. Members Bob looks at are " +
+            "and, in a Git repository, keeps that file out of commits. Don't commit or share .bob/mcp.json.\n\n" +
+            `${toolsReachNote("Bob", greenScreenToolsEnabled())} Members Bob looks at are ` +
             "brought into your checkout folder as read-only reference copies, which can't be uploaded or merged back.",
         },
         "Connect",

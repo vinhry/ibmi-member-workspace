@@ -191,6 +191,11 @@
         "enablement": "code-for-ibmi:connected"
       },
       {
+        "command": "ibmi-member-workspace.showAgentGreenScreens",
+        "title": "Show AI Agent Green Screens",
+        "category": "IBM i Member Workspace"
+      },
+      {
         "command": "ibmi-member-workspace.findDependencies",
         "title": "Find Dependencies…",
         "category": "IBM i Member Workspace"
@@ -1713,6 +1718,50 @@
           "default": false,
           "scope": "application",
           "description": "Write every record the IBM i sends to the green screen to the IBM i Member Workspace output panel, in hex and as a one-line list of its commands, and one line for each record sent to the IBM i, saying which key was pressed and how many fields were modified but never their contents, for troubleshooting. The output panel, which VS Code also saves in its log files on this computer, then holds what the IBM i sends, including screen contents, which can show values you typed when the IBM i displays them again. What you type is never written. Takes effect for the next session."
+        },
+        "ibmi-member-workspace.greenScreen.agentTools": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Let IBM Bob's agent, Claude Code, Codex or GitHub Copilot drive 5250 green screens with no window, through the research tools (`green_screen_open`, `green_screen_read`, `green_screen_send`, `green_screen_close`): the agent reads the screen as text and sends field values and keys, so a test runs without screenshots or keystrokes and you can keep working. **Everything the agent types runs on the IBM i as the signed-on user**, and agents you connected with **Connect** use these tools without asking. You see each step, and the screen after it, in the **IBM i Green Screen Activity** output, and a status bar item lets you watch or close the agent's sessions. Each session signs on as the test profile in `#ibmi-member-workspace.greenScreen.agentSignOnUser#` (required) after VS Code asks you for the password, which the agent never sees, and is set up in `#ibmi-member-workspace.greenScreen.agentEnvironment#` before the agent gets it; the agent can't type into hidden fields. Turning this off signs off and closes the agents' sessions. User settings only."
+        },
+        "ibmi-member-workspace.greenScreen.agentSignOnUser": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "markdownDescription": "**Required for the green screen tools.** The IBM i test profile an AI agent's green screen signs on as. It can't be your Code for IBM i connection's own user: the profile's authority is the only real limit on what typing into a green screen can do, so give it only the authority the tests need (no `*ALLOBJ`, `*SECADM`, `*JOBCTL` or `*IOSYSCFG`, no authority to production data it mustn't change). It must start at a menu with a command line, such as `INLMNU(MAIN)`, or at Command Entry, `INLPGM(QCMD)`, so the environment can be set up. User settings only. See `#ibmi-member-workspace.greenScreen.agentTools#`."
+        },
+        "ibmi-member-workspace.greenScreen.agentEnvironment": {
+          "type": "string",
+          "enum": [
+            "codeForIBMiLibraryList",
+            "profile"
+          ],
+          "enumDescriptions": [
+            "After signing on, set the job's current library and library list to Code for IBM i's (switch environments with a Code for IBM i profile), and check them on DSPLIBL before the agent gets the session.",
+            "Keep the environment the test profile's job description and initial program set up."
+          ],
+          "default": "codeForIBMiLibraryList",
+          "scope": "application",
+          "markdownDescription": "The environment an AI agent's green screen is set up in before the agent gets it, so it doesn't start in the test profile's default (often production) environment. If the setup can't be done or checked, the session is signed off and closed. User settings only."
+        },
+        "ibmi-member-workspace.greenScreen.agentSetupCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "application",
+          "markdownDescription": "CL commands typed on the command line after an AI agent's green screen signs on, before the library list is set and before the agent gets the session, for example your shop's command that switches to the PROOF environment. Each is shown in the IBM i Green Screen Activity output; one that leaves an error closes the session. User settings only."
+        },
+        "ibmi-member-workspace.greenScreen.agentBlockedCommands": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": ["PWRDWNSYS", "ENDSYS", "ENDSBS", "ENDJOBABN", "ENDTCP", "ENDTCPSVR", "ENDTCPIFC", "ENDHOSTSVR", "VRYCFG", "RCLSTG", "INZSYS", "CHGIPLA", "CHGSYSVAL", "CHGSECA", "DLTLIB", "CLRLIB", "CRTUSRPRF", "CHGUSRPRF", "DLTUSRPRF", "CHGPWD", "CHGDSTPWD", "STRSST", "GO POWER"],
+          "scope": "application",
+          "markdownDescription": "Commands an AI agent may not type into a green screen: a field value naming one, alone, library-qualified or inside another command (such as `SBMJOB CMD(...)` or `CALL QCMDEXC`), is refused before anything is typed. The default list covers ending the system, its subsystems and servers, clearing or deleting libraries, and changing security. A `GO <menu>` entry blocks a menu (the default blocks `GO POWER`, which can power the system off). Everything a key would send is checked again when it is pressed, so a command split across fields is caught too. This is a safety net for typed commands, not a guarantee: menu options and programs can do the same things, so the signed-on test profile's authority is the real limit (see `#ibmi-member-workspace.greenScreen.agentSignOnUser#`). An empty list blocks nothing. User settings only."
         },
         "ibmi-member-workspace.dependencies.suggestAfterCheckout": {
           "type": "boolean",

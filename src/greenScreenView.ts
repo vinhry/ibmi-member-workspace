@@ -40,13 +40,25 @@ type Input =
  * Shows a green screen session in an editor tab. The webview only draws the screen and reports
  * keys; every key goes to the session, and closing the tab ends it. Errors in its script go to
  * `onViewError`.
+ *
+ * With `watchOnly` (an AI agent's session), the tab opens without taking the focus, everything the
+ * webview sends except `ready` and script errors is dropped here, whatever the page does, and
+ * closing the tab leaves the session running.
  */
-export function openGreenScreenView(session: GreenScreenSession, title: string, onViewError: (message: string) => void): vscode.WebviewPanel {
-  const panel = vscode.window.createWebviewPanel("ibmi-member-workspace.greenScreen", title, vscode.ViewColumn.Active, {
-    enableScripts: true,
-    localResourceRoots: [],
-  });
-  panel.webview.html = html(randomBytes(16).toString("base64"));
+export function openGreenScreenView(
+  session: GreenScreenSession,
+  title: string,
+  onViewError: (message: string) => void,
+  options: { watchOnly?: boolean } = {}
+): vscode.WebviewPanel {
+  const watchOnly = options.watchOnly === true;
+  const panel = vscode.window.createWebviewPanel(
+    "ibmi-member-workspace.greenScreen",
+    title,
+    { viewColumn: watchOnly ? vscode.ViewColumn.Beside : vscode.ViewColumn.Active, preserveFocus: watchOnly },
+    { enableScripts: true, localResourceRoots: [] }
+  );
+  panel.webview.html = html(randomBytes(16).toString("base64"), watchOnly);
 
   let pending = false;
   let alarm = false;
@@ -58,7 +70,7 @@ export function openGreenScreenView(session: GreenScreenSession, title: string, 
   };
   const render = () => {
     pending = false;
-    post({ type: "screen", ...snapshot(session), alarm });
+    post({ type: "screen", ...snapshot(session), alarm, watching: watchOnly });
     alarm = false;
   };
   const schedule = (change?: ScreenChange) => {
@@ -68,8 +80,8 @@ export function openGreenScreenView(session: GreenScreenSession, title: string, 
       setImmediate(render);
     }
   };
-  session.onDidChange(schedule);
-  session.onDidEnd(() => schedule());
+  const offChange = session.onDidChange(schedule);
+  const offEnd = session.onDidEnd(() => schedule());
 
   panel.webview.onDidReceiveMessage((raw: unknown) => {
     const input = parseInput(raw, session);
@@ -84,6 +96,9 @@ export function openGreenScreenView(session: GreenScreenSession, title: string, 
       onViewError(input.message);
       return;
     }
+    if (watchOnly) {
+      return;
+    }
     const result = run(session, input);
     if (!result.ok) {
       post({ type: "refused", reason: result.reason });
@@ -91,7 +106,11 @@ export function openGreenScreenView(session: GreenScreenSession, title: string, 
   });
   panel.onDidDispose(() => {
     disposed = true;
-    session.end("The tab was closed.");
+    offChange();
+    offEnd();
+    if (!watchOnly) {
+      session.end("The tab was closed.");
+    }
   });
   return panel;
 }
@@ -218,7 +237,7 @@ function snapshot(session: GreenScreenSession): object {
   };
 }
 
-function html(nonce: string): string {
+function html(nonce: string, watchOnly: boolean): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -253,11 +272,13 @@ function html(nonce: string): string {
   #status .flag { font-weight: bold; }
   #status #note { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #status #position { font-family: var(--vscode-editor-font-family, monospace), monospace; }
-  .hidden { display: none; }
+  .hidden, #keys.hidden, #watching.hidden { display: none; }
+  #watching { padding: 4px 8px; font-size: 12px; color: var(--vscode-editorWarning-foreground, #fc0); background: var(--vscode-editor-background); border-bottom: 1px solid var(--vscode-panel-border, #444); }
 </style>
 </head>
 <body>
-<div id="keys" role="toolbar" aria-label="5250 keys">
+<div id="watching" class="${watchOnly ? "" : "hidden"}" role="note">Watching an AI agent's green screen. Read-only: what you type here isn't sent. Close it from the status bar's AI green screen item.</div>
+<div id="keys" role="toolbar" aria-label="5250 keys" class="${watchOnly ? "hidden" : ""}">
   <button data-key="fieldExit" title="Field Exit">Field Exit</button>
   <button data-key="fieldPlus" title="Field+">Field+</button>
   <button data-key="fieldMinus" title="Field-">Field-</button>
@@ -286,6 +307,8 @@ function html(nonce: string): string {
   const positionEl = document.getElementById("position");
   const area = document.getElementById("area");
   const mac = navigator.platform.toUpperCase().startsWith("MAC");
+  // Watching an agent's session: no keys are taken, so VS Code's own shortcuts keep working.
+  const watching = ${watchOnly ? "true" : "false"};
   let state;
   let refusal = "";
   let refusalTimer;
@@ -355,7 +378,7 @@ function html(nonce: string): string {
     if (!state) {
       noteEl.textContent = "Connecting to the IBM i…";
     } else if (state.ended) {
-      noteEl.textContent = "Session ended: " + state.ended + " Run Open Green Screen to start a new one.";
+      noteEl.textContent = "Session ended: " + state.ended + (watching ? "" : " Run Open Green Screen to start a new one.");
     } else if (refusal) {
       noteEl.textContent = refusal;
     } else if (state.message) {
@@ -424,6 +447,9 @@ function html(nonce: string): string {
 
   // Keys handled here stop at the document, so VS Code never sees them (F1 would open the Command Palette).
   document.addEventListener("keydown", function (e) {
+    if (watching) {
+      return;
+    }
     const action = keyAction(e);
     if (!action) {
       return;
@@ -434,6 +460,9 @@ function html(nonce: string): string {
   });
 
   document.addEventListener("paste", function (e) {
+    if (watching) {
+      return;
+    }
     const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
     const line = text.split(/\\r?\\n/)[0].slice(0, ${MAX_TEXT});
     e.preventDefault();
@@ -443,6 +472,9 @@ function html(nonce: string): string {
   });
 
   screenEl.addEventListener("mousedown", function (e) {
+    if (watching) {
+      return;
+    }
     const row = e.target instanceof Element ? e.target.closest(".row") : null;
     if (!row || !state) {
       return;

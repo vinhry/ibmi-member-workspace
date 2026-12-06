@@ -36,7 +36,8 @@ import { errorMessage } from "../errors";
 import { pasteIntoChat } from "./chatPaste";
 import { CommandContext } from "./context";
 import { hasMembersToInvestigate, investigatedMembers, trackCheckoutPaths, warnLeftOut } from "./investigate";
-import { ResearchServer } from "./researchServer";
+import { ResearchServer, greenScreenToolsEnabled } from "./researchServer";
+import { toolsReachNote } from "../greenScreenAgent";
 
 /**
  * workspaceState key of the agents the user connected on this computer. Only their files are kept
@@ -255,7 +256,7 @@ export function registerAgentCommands(ctx: CommandContext, { inBob }: { inBob: b
         detail:
           `This adds the "${MCP_SERVER_NAME}" server to .mcp.json with a token that only works on this computer, and, in a Git ` +
           "repository, keeps that file out of commits. Don't commit or share .mcp.json. It also lets Claude Code use the tools " +
-          `without asking, in ${CLAUDE_LOCAL_SETTINGS}.\n\nThe tools only read the IBM i. Members Claude Code looks at are brought ` +
+          `without asking, in ${CLAUDE_LOCAL_SETTINGS}.\n\n${toolsReachNote("Claude Code", greenScreenToolsEnabled())} Members Claude Code looks at are brought ` +
           "into your checkout folder as read-only reference copies, which can't be uploaded or merged back.",
       },
       "Connect",
@@ -295,7 +296,7 @@ export function registerAgentCommands(ctx: CommandContext, { inBob }: { inBob: b
         detail:
           `This adds the "${MCP_SERVER_NAME}" server to ${file} with a token that only works on this computer, lets Codex use its ` +
           "tools without asking, and, in a Git repository, keeps that file out of commits. Don't commit or share it. Codex reads " +
-          `${file} only in projects you trust.\n\nThe tools only read the IBM i. Members Codex looks at are brought into your ` +
+          `${file} only in projects you trust.\n\n${toolsReachNote("Codex", greenScreenToolsEnabled())} Members Codex looks at are brought into your ` +
           "checkout folder as read-only reference copies, which can't be uploaded or merged back.",
       },
       "Connect"
@@ -323,7 +324,8 @@ export function registerAgentCommands(ctx: CommandContext, { inBob }: { inBob: b
         modal: true,
         detail:
           `This offers the "${MCP_SERVER_NAME}" server to VS Code's chat in this workspace. Nothing is written to your files, and ` +
-          "the token stays in VS Code. VS Code asks before a tool runs until you allow it.\n\nThe tools only read the IBM i. " +
+          "the token stays in VS Code. VS Code asks before a tool runs until you allow it.\n\n" +
+          `${toolsReachNote("GitHub Copilot", greenScreenToolsEnabled())} ` +
           "Members Copilot looks at are brought into your checkout folder as read-only reference copies, which can't be uploaded or merged back.",
       },
       "Connect",

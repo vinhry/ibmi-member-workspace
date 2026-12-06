@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, sep } from "node:path";
 import { describe, it } from "node:test";
 import { PackageManager, listFiles } from "@vscode/vsce";
+import { DEFAULT_BLOCKED_COMMANDS } from "../greenScreenAgent";
 
 interface ExtensionManifest {
   name: string;
@@ -106,6 +107,11 @@ describe("extension manifest", () => {
       "changeManagement.checkinCommand",
       "researchTools.allowDataSamples",
       "sourceDates",
+      "greenScreen.agentTools",
+      "greenScreen.agentSignOnUser",
+      "greenScreen.agentBlockedCommands",
+      "greenScreen.agentEnvironment",
+      "greenScreen.agentSetupCommands",
     ]) {
       assert.equal(properties[`ibmi-member-workspace.${setting}`].scope, "application", setting);
     }
@@ -257,6 +263,11 @@ describe("extension manifest", () => {
     assert.deepEqual(manifest.contributes.mcpServerDefinitionProviders, [
       { id: "ibmi-member-workspace.researchTools", label: "IBM i Member Workspace" },
     ]);
+  });
+
+  it("blocks the same commands for green screen agents by default as the code does", () => {
+    const properties = readManifest().contributes.configuration.properties as Record<string, { default?: unknown }>;
+    assert.deepEqual(properties["ibmi-member-workspace.greenScreen.agentBlockedCommands"].default, [...DEFAULT_BLOCKED_COMMANDS]);
   });
 
   it("offers Find All Dependencies right below Find Dependencies, with bounded limits", () => {
